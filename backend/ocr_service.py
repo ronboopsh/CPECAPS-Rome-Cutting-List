@@ -132,6 +132,12 @@ def _active_engine_name() -> str:
 # --------------------------------------------------------------------------
 # 1. Dual-track preprocessing & perspective straightening
 # --------------------------------------------------------------------------
+max_dim = 1600
+h, w = img.shape[:2]
+if max(h, w) > max_dim:
+    scale = max_dim / float(max(h, w))
+    img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
 def preprocess_dual(img: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Build two separate buffers:
     - norm_gray: softly shadow-normalized CLAHE grayscale for neural OCR
