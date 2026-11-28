@@ -124,10 +124,10 @@ async def upload_ocr(file: UploadFile = File(...), project_id: str = "job-ocr-de
     Runs OpenCV grid detection + EasyOCR and returns parts with cell confidence scores.
     """
     ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in [".png", ".jpg", ".jpeg"]:
+    if ext not in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported image format: {ext}. Permitted formats are .png and .jpg."
+            detail=f"Unsupported image format: {ext}. Permitted formats are .png, .jpg, .jpeg, .webp, and .bmp."
         )
  
     temp_path = os.path.join(TEMP_UPLOAD_DIR, f"{uuid.uuid4()}_{file.filename}")

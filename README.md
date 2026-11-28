@@ -5,24 +5,49 @@
 
 ---
 
-## Quick Start
+## Quick Start — Running the Website Servers
 
-### 1. Frontend Web Application (Vite + React + Tailwind CSS)
+Run both servers from the **project root** directory (`Cutting list app/`) in two separate terminals.
+
+### Prerequisites
+- **Node.js** 18+ and **npm** (for the Vite + React frontend)
+- **Python 3.11** recommended (for the FastAPI + EasyOCR backend; prebuilt PyTorch/EasyOCR wheels are supported)
+
+---
+
+### 1. Frontend Web Server (Vite + React + Tailwind CSS)
+
 ```bash
 npm install
-npm run dev
+npm run dev -- --port 5173
 ```
-Open **http://localhost:5173** in your browser.
 
-### 2. Python FastAPI Backend (`backend/`)
+- **App URL:** http://localhost:5173
+- **Production build:** `npm run build` (preview with `npm run preview`)
+
+### 2. Backend & OCR API Server (FastAPI + Uvicorn + EasyOCR)
+
+Install Python dependencies once:
+
 ```bash
-pip install -r backend/requirements.txt
-python3 backend/main.py
+python -m pip install -r backend/requirements.txt
 ```
+
+Start the API/OCR server from the project root:
+
+```bash
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+- **API Base URL:** http://localhost:8000
+- **Health Check:** http://localhost:8000/api/diagnostics/health (returns `200 OK`; the top-bar status indicator in the web app will turn **GREEN**)
+- **Interactive API Docs (Swagger):** http://localhost:8000/docs
+- **OCR Endpoint:** `POST http://localhost:8000/api/upload-ocr` (accepts `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`)
+- *Note:* The first OCR scan downloads and caches EasyOCR's English model weights, so it may take a few extra seconds on first run.
 
 ### 3. Capstone Automated Benchmark & Statistical Evaluation Suite (`tests/`)
 ```bash
-python3 tests/benchmark_suite.py
+python tests/benchmark_suite.py
 ```
 Generates `tests/logs/RESP_Test_BatchRuns.csv` (and root `RESP_Test_BatchRuns.csv`) with 10 Hz `psutil` hardware telemetry and two-tailed Student's $t$-distribution 95% confidence intervals ($\text{CI}_{95\%} = \bar{x} \pm t_{0.025, n-1} \cdot \frac{s}{\sqrt{n}}$).
 

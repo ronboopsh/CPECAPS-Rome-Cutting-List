@@ -3,6 +3,7 @@ import {
   CheckSquare,
   Square,
   GitMerge,
+  Ungroup,
   FolderKanban,
 } from 'lucide-react'
 import { PROJECT_SCHEDULES } from '../utils/aggregator'
@@ -23,8 +24,10 @@ export default function ProjectSidebar({
   activeProjectId,
   onToggleJob,
   isConsolidated,
+  canUnmerge = false,
   aggregationStats,
   onConsolidateJobs,
+  onUnmergePanels,
 }) {
   const projectList = Array.isArray(projects)
     ? projects
@@ -142,8 +145,22 @@ export default function ProjectSidebar({
           })}
         </div>
 
-        {/* Multi-Project Consolidation Control */}
-        <div className="px-3 pb-3 pt-2 border-t border-gray-100 dark:border-zinc-800/90 space-y-1.5">
+        {/* Multi-Project Consolidation & Unmerge Controls */}
+        <div className="px-3 pb-3 pt-2 border-t border-gray-100 dark:border-zinc-800/90 flex flex-col gap-2">
+          <button
+            type="button"
+            disabled={!canUnmerge}
+            onClick={onUnmergePanels}
+            className={`w-full py-2 px-2.5 rounded-xl text-[11.5px] font-extrabold flex items-center justify-center gap-1.5 border transition-all ${
+              canUnmerge
+                ? 'bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 dark:text-zinc-100 dark:border-zinc-700'
+                : 'bg-zinc-100 text-zinc-900 border-zinc-300 dark:bg-zinc-800 dark:text-zinc-100 dark:border-zinc-700 opacity-50 cursor-not-allowed'
+            }`}
+          >
+            <Ungroup className="w-3.5 h-3.5 stroke-[2.3]" />
+            <span>Unmerge Panels</span>
+          </button>
+
           <button
             type="button"
             onClick={onConsolidateJobs}
@@ -159,7 +176,7 @@ export default function ProjectSidebar({
 
           {/* Compact Consolidation Status Indicator */}
           {isConsolidated && (
-            <div className="pt-1">
+            <div className="pt-0.5">
               <div className="text-[10px] font-mono font-bold text-amber-800 dark:text-[#FACC15] bg-yellow-50 dark:bg-[#FACC15]/10 border border-yellow-200 dark:border-[#FACC15]/30 rounded-lg px-2 py-1">
                 Merged {aggregationStats?.duplicateRowsEliminated ?? 0} duplicate rows
               </div>

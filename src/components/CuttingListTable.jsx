@@ -247,7 +247,7 @@ export default function CuttingListTable({
                 role="menuitem"
                 onClick={() => {
                   setIsExportMenuOpen(false)
-                  onExportPdf?.()
+                  onExportPdf?.(sortedParts.map((entry) => entry.row))
                 }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-bold text-zinc-800 dark:text-zinc-100 hover:bg-yellow-50 dark:hover:bg-[#FACC15]/15 hover:text-zinc-950 dark:hover:text-[#FACC15] transition-colors"
               >
@@ -259,7 +259,7 @@ export default function CuttingListTable({
                 role="menuitem"
                 onClick={() => {
                   setIsExportMenuOpen(false)
-                  onExportCsv?.()
+                  onExportCsv?.(sortedParts.map((entry) => entry.row))
                 }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-bold text-zinc-800 dark:text-zinc-100 hover:bg-yellow-50 dark:hover:bg-[#FACC15]/15 hover:text-zinc-950 dark:hover:text-[#FACC15] transition-colors"
               >
@@ -346,9 +346,9 @@ export default function CuttingListTable({
                     ? row.source_jobs
                     : ['Job #1']
                 const isMultiJob =
-                  row.consolidated ||
+                  Boolean(row.consolidated) ||
                   sourceJobs.length > 1 ||
-                  (Array.isArray(row.meshUuids) && row.meshUuids.length > 1)
+                  (Array.isArray(row.mergedItems) && row.mergedItems.length > 1)
 
                 return (
                   <tr

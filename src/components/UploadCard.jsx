@@ -19,6 +19,8 @@ export default function UploadCard({
   onModelUpload,
   onDrop,
   onTriggerSampleOcr,
+  isOcrLoading = false,
+  ocrError = null,
 }) {
   const handleSelectedFile = (file) => {
     if (!file) return
@@ -128,15 +130,24 @@ export default function UploadCard({
           )}
         </div>
         <p className="text-[11px] font-extrabold tracking-wide text-zinc-900 dark:text-zinc-100 uppercase">
-          {uploadMode === 'ocr' ? 'Drop Paper Cutlist Photo' : 'Drop 3D CAD Files'}
+          {isOcrLoading
+            ? 'Running OCR Scan...'
+            : uploadMode === 'ocr'
+            ? 'Drop Paper Cutlist Photo'
+            : 'Drop 3D CAD Files'}
         </p>
         <p className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5 truncate max-w-full">
           {uploadedFile
             ? `Loaded: ${uploadedFile}`
             : uploadMode === 'ocr'
-            ? '.png, .jpg or camera capture'
+            ? '.png, .jpg, .webp, .bmp or camera'
             : '.dae, .obj, .csv'}
         </p>
+        {ocrError && uploadMode === 'ocr' && (
+          <p className="mt-1 text-[10px] font-semibold text-red-600 dark:text-red-400 line-clamp-2">
+            {ocrError}
+          </p>
+        )}
       </div>
 
       {/* Quick OCR Sample Trigger */}

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Box, Minimize2 } from 'lucide-react'
+import { Box, Minimize2, FileText } from 'lucide-react'
 import Header from './components/Header'
 import SplashScreen from './components/SplashScreen'
 import UploadCard from './components/UploadCard'
@@ -12,19 +12,21 @@ import {
   PROJECT_SCHEDULES,
   getRawSelectedParts,
   aggregateProjectCutlists,
+  unmergeConsolidatedParts,
   sortPartsForRipCuts,
 } from './utils/aggregator'
 import {
   MEASUREMENT_UNITS,
   normalizeUnitCode,
   formatDimensionByUnit,
-  exportToExcelXml,
+  exportToExcelXlsx,
   exportToPDF,
 } from './utils/exporter'
 import {
   disambiguateCutlistPartName,
   isAmbiguousCadName,
 } from './utils/panelClassifier'
+import { uploadOcrImageApi } from './utils/api'
 
 // ============================================================================
 // LOGO CONFIGURATION (EASY IMAGE SWAP):
@@ -98,12 +100,16 @@ export default function App() {
   const [uploadedFile, setUploadedFile] = useState(null)
   const cadInputRef = useRef(null)
   const ocrInputRef = useRef(null)
+  const wireframeRef = useRef(null)
   const lastUploadedRef = useRef(null)
 
   // OCR Human-in-the-Loop Verification Modal state
   const [isOcrModalOpen, setIsOcrModalOpen] = useState(false)
   const [ocrFileName, setOcrFileName] = useState('workshop_cutlist_scan_01.jpg')
   const [ocrPreviewUrl, setOcrPreviewUrl] = useState(null)
+  const [ocrData, setOcrData] = useState(null)
+  const [isOcrLoading, setIsOcrLoading] = useState(false)
+  const [ocrError, setOcrError] = useState(null)
 
   // 3D Design viewer controls
   const [zoom, setZoom] = useState(1)
@@ -112,6 +118,14 @@ export default function App() {
   const [resetTrigger, setResetTrigger] = useState(0)
   const [isDesignExpanded, setIsDesignExpanded] = useState(false)
   const [isExploded, setIsExploded] = useState(false)
+
+  // Lock background page scroll while 3D Preview is in edge-to-edge fullscreen mode
+  useEffect(() => {
+    document.body.style.overflow = isDesignExpanded ? 'hidden' : ''
+    return () => {
+      document.body.style.overflow = ''
+    }
+  }, [isDesignExpanded])
 
   // Status toast for top menu actions
   const [toastMessage, setToastMessage] = useState(null)
@@ -142,8 +156,11 @@ export default function App() {
     setActiveProjectId(nextActiveId)
 
     const rawParts = getRawSelectedParts(finalJobs, projects)
+    const hasPreMerged = rawParts.some(
+      (p) => Array.isArray(p.mergedItems) && p.mergedItems.length > 1
+    )
     setParts(rawParts)
-    setIsConsolidated(false)
+    setIsConsolidated(hasPreMerged)
     setIsRipSorted(false)
     setAggregationStats(null)
     triggerToast(`Active 3D Project: ${nextActiveId} · Loaded ${rawParts.length} rows`)
@@ -214,6 +231,52 @@ export default function App() {
     )
   }
 
+  const hasMergedRows = parts.some(
+    (p) =>
+      (Array.isArray(p.mergedItems) && p.mergedItems.length > 1) ||
+      (p.consolidated && Array.isArray(p.meshUuids) && p.meshUuids.length > 1) ||
+      (Array.isArray(p.source_jobs) && p.source_jobs.length > 1)
+  )
+  const canUnmerge = Boolean(isConsolidated || hasMergedRows)
+
+  const handleUnmergePanels = () => {
+    if (!canUnmerge) return
+    const { parts: restoredParts, stats } = unmergeConsolidatedParts(parts)
+    setParts(restoredParts)
+    setIsConsolidated(false)
+    setAggregationStats(null)
+
+    if (
+      selectedJobs.length === 1 &&
+      projects[selectedJobs[0]]?.partsExtracted
+    ) {
+      const singleJobId = selectedJobs[0]
+      setProjects((prev) => {
+        const existing = prev[singleJobId]
+        if (!existing) return prev
+        return {
+          ...prev,
+          [singleJobId]: {
+            ...existing,
+            parts: restoredParts,
+          },
+        }
+      })
+    }
+
+    if (selectedId != null && !restoredParts.some((p) => p.id === selectedId)) {
+      setSelectedId(null)
+    }
+
+    triggerToast(
+      stats.unmergedGroupCount > 0
+        ? `Unmerged ${stats.unmergedGroupCount} ${
+            stats.unmergedGroupCount === 1 ? 'group' : 'groups'
+          } into ${stats.restoredRowCount} individual rows (${stats.totalPieces} pcs)`
+        : `Exited consolidated view — ${stats.restoredRowCount} individual rows`
+    )
+  }
+
   const handleSortForRipCuts = () => {
     const baseList =
       parts.length > 0 ? parts : getRawSelectedParts(selectedJobs, projects)
@@ -232,24 +295,71 @@ export default function App() {
   // ==========================================================================
   // MODULE 2 HANDLERS: DUAL UPLOAD & OCR REVIEW MODAL
   // ==========================================================================
-  const triggerOcrIntake = (fileObj = null, customLabel = null) => {
-    if (fileObj) {
-      setOcrFileName(fileObj.name)
-      setUploadedFile(fileObj.name)
-      if (fileObj.type && fileObj.type.startsWith('image/')) {
-        const objectUrl = URL.createObjectURL(fileObj)
-        setOcrPreviewUrl(objectUrl)
-      } else {
-        setOcrPreviewUrl(null)
-      }
-    } else {
-      const name = customLabel || 'galvez_kitchen_handwritten_cutlist.jpg'
+  const triggerOcrIntake = async (fileObj = null, customLabel = null) => {
+    // Sample button mode (`!fileObj`)
+    if (!fileObj) {
+      const name = customLabel || 'galvez_shop_sheet_scan.jpg'
       setOcrFileName(name)
       setUploadedFile(name)
+      setOcrError(null)
       setOcrPreviewUrl(null)
+      setOcrData({
+        parts: DEFAULT_OCR_EXTRACTED_ROWS,
+        imageUrl: null,
+        isSample: true,
+      })
+      setIsOcrModalOpen(true)
+      triggerToast('Opened sample OCR review modal — low-confidence cells highlighted')
+      return
     }
-    setIsOcrModalOpen(true)
-    triggerToast('OCR Vision Pipeline complete — 4 cells (<80% conf) flagged for review')
+
+    // Real uploaded image mode (`fileObj` is a File)
+    setUploadedFile(fileObj.name)
+    setOcrFileName(fileObj.name)
+    setOcrError(null)
+
+    const objectUrl = URL.createObjectURL(fileObj)
+    setOcrPreviewUrl((prevUrl) => {
+      if (prevUrl && prevUrl.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prevUrl)
+        } catch {
+          // ignore revoke error
+        }
+      }
+      return objectUrl
+    })
+
+    setIsOcrLoading(true)
+    triggerToast(`Running OCR on ${fileObj.name}...`)
+
+    try {
+      const res = await uploadOcrImageApi(fileObj)
+      const extractedParts = Array.isArray(res?.parts) ? res.parts : []
+      setOcrData({
+        ...res,
+        parts: extractedParts,
+        imageUrl: res?.imageUrl || objectUrl,
+      })
+      setIsOcrModalOpen(true)
+
+      if (extractedParts.length > 0) {
+        triggerToast(
+          `OCR complete (${res?.engine || 'vision'}) — ${extractedParts.length} rows detected (${res?.flagged_cells ?? 0} low-confidence cells)`
+        )
+      } else {
+        triggerToast(
+          res?.warning ||
+            'OCR read the image but found 0 cutlist rows — you can add rows manually in the review modal.'
+        )
+      }
+    } catch (err) {
+      const msg = err?.message || 'Unknown OCR error'
+      setOcrError(msg)
+      triggerToast(`OCR failed: ${msg}`)
+    } finally {
+      setIsOcrLoading(false)
+    }
   }
 
   // Parse uploaded CSV cutlist file into parts
@@ -498,36 +608,188 @@ export default function App() {
     }
   }
 
-  const handleCommitOcrParts = (verifiedOcrRows) => {
-    let firstAddedId = null
-    setParts((prev) => {
-      const startIndex = prev.length + 1
-      const appended = verifiedOcrRows.map((row, idx) => ({
+  const handleCommitOcrParts = (verifiedOcrRows, customProjectName = '') => {
+    const safeRows = Array.isArray(verifiedOcrRows) ? verifiedOcrRows : []
+    if (safeRows.length === 0) return
+
+    const nextNum = Object.keys(projects).length + 1
+    const jobId = `Job #${nextNum}`
+    const cleanedFromFile = String(ocrFileName || '')
+      .replace(/\.[^/.]+$/, '')
+      .replace(/[_-]+/g, ' ')
+      .trim()
+    const cleanName =
+      String(customProjectName || '').trim() || cleanedFromFile || `OCR Scan ${nextNum}`
+    const shortLabel = `Job ${nextNum} (${cleanName})`
+    const fullName = `${jobId}: ${cleanName}`
+
+    const baseTs = Date.now()
+    const taggedParts = safeRows.map((row, idx) => {
+      const partName = String(row.part_name || row.part || `Panel #${idx + 1}`).trim()
+      const qtyVal = Number(row.qty ?? row.quantity) || 1
+      const lVal = Number(row.l ?? row.length) || 0
+      const wVal = Number(row.w ?? row.width) || 0
+      const hVal = Number(row.h ?? row.thickness) || 18
+      return {
         ...row,
-        id: Date.now() + idx,
-        num: `#${startIndex + idx}`,
-      }))
-      firstAddedId = appended[0]?.id ?? null
-      return [...prev, ...appended]
+        id: baseTs + idx,
+        num: `#${idx + 1}`,
+        part: partName,
+        part_name: partName,
+        qty: qtyVal,
+        quantity: qtyVal,
+        l: lVal,
+        length: lVal,
+        w: wVal,
+        width: wVal,
+        h: hVal,
+        thickness: hVal,
+        corner: row.corner || 'None',
+        material: row.material || '18mm Marine Plywood',
+        source: 'OCR',
+        source_jobs: [jobId],
+      }
     })
-    if (firstAddedId != null) {
-      setSelectedId((prev) => prev ?? firstAddedId)
+
+    const newOcrProject = {
+      id: jobId,
+      shortLabel,
+      fullName,
+      client: ocrFileName || 'OCR Cutlist Scan',
+      sourceType: 'ocr',
+      has3dModel: false,
+      presetType: null,
+      modelFile: null,
+      modelUrl: null,
+      ocrImageUrl: ocrPreviewUrl || ocrData?.imageUrl || null,
+      parts: taggedParts,
     }
+
+    setProjects((prev) => ({
+      ...prev,
+      [jobId]: newOcrProject,
+    }))
+    setActiveProjectId(jobId)
+    setSelectedJobs([jobId])
+    setParts(taggedParts)
+    setSelectedId(taggedParts[0]?.id || null)
+    setIsConsolidated(false)
+    setIsRipSorted(false)
+    setAggregationStats(null)
+    setIsDesignExpanded(false)
     setIsOcrModalOpen(false)
-    triggerToast(
-      `Committed ${verifiedOcrRows.length} verified OCR parts to active Cutting List`
-    )
+    triggerToast(`Created ${shortLabel} with ${taggedParts.length} verified OCR rows`)
+  }
+
+  // Shared export context resolver for both Excel (.xlsx) and PDF (.pdf)
+  const resolveExportContext = async (orderedParts) => {
+    const exportRows =
+      Array.isArray(orderedParts) && orderedParts.length > 0
+        ? orderedParts
+        : parts.length > 0
+        ? parts
+        : getRawSelectedParts(selectedJobs, projects)
+
+    if (!exportRows || exportRows.length === 0) {
+      triggerToast('No parts available to export')
+      return null
+    }
+
+    const activeLabel =
+      !isConsolidated && selectedJobs.length === 1
+        ? projects[selectedJobs[0]]?.fullName ||
+          projects[selectedJobs[0]]?.shortLabel ||
+          ''
+        : ''
+    const safeSlug = activeLabel
+      .replace(/[^a-z0-9]+/gi, '_')
+      .replace(/^_+|_+$/g, '')
+    const baseName = safeSlug
+      ? `${safeSlug}_Cutting_List`
+      : 'Rome_Cabinets_Cutting_List'
+
+    // Determine unique project IDs present in exportRows (preserving selectedJobs order)
+    const rowJobIds = new Set()
+    exportRows.forEach((row) => {
+      const raw = row?.row || row
+      const jid =
+        (Array.isArray(raw.source_jobs) && raw.source_jobs[0]) ||
+        raw.project_id ||
+        activeProjectId
+      if (jid) rowJobIds.add(jid)
+    })
+    const orderedJobIds = []
+    selectedJobs.forEach((jid) => {
+      if (rowJobIds.has(jid) && !orderedJobIds.includes(jid)) {
+        orderedJobIds.push(jid)
+      }
+    })
+    rowJobIds.forEach((jid) => {
+      if (!orderedJobIds.includes(jid)) orderedJobIds.push(jid)
+    })
+    if (orderedJobIds.length === 0 && activeProjectId) {
+      orderedJobIds.push(activeProjectId)
+    }
+    const projectsToCapture = orderedJobIds
+      .map((jid) => projects[jid])
+      .filter((p) => p && p.sourceType !== 'ocr' && p.has3dModel !== false)
+
+    let projectSnapshots = {}
+    if (projectsToCapture.length > 0) {
+      try {
+        projectSnapshots =
+          (await wireframeRef.current?.captureViewsForProjects?.(
+            projectsToCapture
+          )) || {}
+      } catch (captureErr) {
+        console.warn('3D snapshot capture skipped:', captureErr)
+      }
+    }
+
+    return { exportRows, baseName, projectSnapshots }
   }
 
   // Export handlers (`src/utils/exporter.js`)
-  const handleExportCsv = () => {
-    exportToExcelXml(parts, 'Rome_Cabinets_Cutting_List.xls')
-    triggerToast('Exported auto-fitted Excel spreadsheet (Rome_Cabinets_Cutting_List.xls)')
+  const handleExportCsv = async (orderedParts) => {
+    try {
+      const ctx = await resolveExportContext(orderedParts)
+      if (!ctx) return
+      const filename = `${ctx.baseName}.xlsx`
+      await exportToExcelXlsx(ctx.exportRows, {
+        filename,
+        unit,
+        projects,
+        selectedJobs,
+        activeProjectId,
+        isConsolidated,
+        projectSnapshots: ctx.projectSnapshots,
+      })
+      triggerToast(`Exported print-ready Excel cutting list (${filename})`)
+    } catch (err) {
+      console.error('Excel export failed:', err)
+      triggerToast('Failed to export Excel cutting list (.xlsx)')
+    }
   }
 
-  const handleExportPdf = () => {
-    exportToPDF()
-    triggerToast('Opened browser print dialog for ISO Shop Cut Sheet (PDF)')
+  const handleExportPdf = async (orderedParts) => {
+    try {
+      const ctx = await resolveExportContext(orderedParts)
+      if (!ctx) return
+      const filename = `${ctx.baseName}.pdf`
+      await exportToPDF(ctx.exportRows, {
+        filename,
+        unit,
+        projects,
+        selectedJobs,
+        activeProjectId,
+        isConsolidated,
+        projectSnapshots: ctx.projectSnapshots,
+      })
+      triggerToast(`Exported print-ready PDF cutting list (${filename})`)
+    } catch (err) {
+      console.error('PDF export failed:', err)
+      triggerToast('Failed to export PDF cutting list (.pdf)')
+    }
   }
 
   // Handle Top Navigation Bar clicks
@@ -674,6 +936,9 @@ export default function App() {
     projects[activeProjectId] ||
     projects[selectedJobs[selectedJobs.length - 1]] ||
     projects['Job #1']
+  const isOcrActiveProject =
+    activeProject?.sourceType === 'ocr' || activeProject?.has3dModel === false
+  const isFullscreen3d = isDesignExpanded && !isOcrActiveProject
 
   return (
     <div className="min-h-screen bg-[#F3F4F6] dark:bg-[#0B0D11] text-zinc-900 dark:text-zinc-100 flex flex-col select-none transition-colors">
@@ -727,6 +992,8 @@ export default function App() {
               onTriggerSampleOcr={() =>
                 triggerOcrIntake(null, 'galvez_shop_sheet_scan.jpg')
               }
+              isOcrLoading={isOcrLoading}
+              ocrError={ocrError}
             />
 
             <ProjectSidebar
@@ -735,8 +1002,10 @@ export default function App() {
               activeProjectId={activeProjectId}
               onToggleJob={handleToggleJob}
               isConsolidated={isConsolidated}
+              canUnmerge={canUnmerge}
               aggregationStats={aggregationStats}
               onConsolidateJobs={handleConsolidateJobs}
+              onUnmergePanels={handleUnmergePanels}
             />
           </section>
 
@@ -765,38 +1034,44 @@ export default function App() {
               C. RIGHT COLUMN: `<CabinetWireframe />` (top) + `<PartBlueprintInspector />` (bottom)
              ------------------------------------------------------------ */}
           <section className="flex flex-col gap-3 min-w-0">
-            {/* TOP CARD: Per-Project 3D WebGL Viewport (Continuously Mounted in Normal & Fullscreen Modes) */}
+            {/* TOP CARD: Per-Project 3D WebGL Viewport (or OCR 2D-Only Empty State) */}
             <div
               className={
-                isDesignExpanded
-                  ? 'fixed inset-0 z-50 bg-zinc-950/65 backdrop-blur-xs flex items-center justify-center p-6'
+                isFullscreen3d
+                  ? 'fixed inset-0 z-[100] w-screen h-screen bg-[#111827] flex flex-col'
                   : 'flex flex-col h-[356px] xl:h-[390px] shrink-0'
-              }
-              onClick={
-                isDesignExpanded ? () => setIsDesignExpanded(false) : undefined
               }
             >
               <div
-                onClick={isDesignExpanded ? (e) => e.stopPropagation() : undefined}
                 className={
-                  isDesignExpanded
-                    ? 'bg-white dark:bg-zinc-900 rounded-2xl border-2 border-[#FACC15] shadow-2xl w-full max-w-5xl h-[86vh] max-h-[760px] p-6 flex flex-col relative transition-colors'
+                  isFullscreen3d
+                    ? 'bg-white dark:bg-zinc-900 w-full h-full flex flex-col relative transition-colors'
                     : 'bg-white dark:bg-zinc-900 rounded-2xl border border-gray-200 dark:border-zinc-800 shadow-sm p-3.5 flex flex-col h-full relative transition-colors'
                 }
               >
-                <div className="flex items-center justify-between gap-2 mb-2">
+                <div
+                  className={
+                    isFullscreen3d
+                      ? 'flex items-center justify-between gap-2 px-4 py-2 border-b border-gray-200 dark:border-zinc-800 shrink-0'
+                      : 'flex items-center justify-between gap-2 mb-2'
+                  }
+                >
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-6 h-6 rounded-md bg-[#111827] dark:bg-zinc-800 flex items-center justify-center border border-transparent dark:border-zinc-700 shrink-0">
-                      <Box className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
+                      {isOcrActiveProject ? (
+                        <FileText className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
+                      ) : (
+                        <Box className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
+                      )}
                     </div>
                     <h2 className="text-[14px] font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                      {isDesignExpanded
+                      {isFullscreen3d
                         ? `3D Preview — ${activeProject?.fullName || '3D Isometric Wireframe'}`
                         : '3D Preview'}
                     </h2>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {isDesignExpanded && (
+                    {isFullscreen3d && (
                       <div className="inline-flex items-center gap-1.5 mr-0.5">
                         <span className="text-[10.5px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                           Unit
@@ -831,7 +1106,7 @@ export default function App() {
                         {activeProject?.shortLabel || activeProject?.id}
                       </span>
                     )}
-                    {isDesignExpanded && (
+                    {isFullscreen3d && (
                       <button
                         type="button"
                         title="Exit Fullscreen 3D Viewer"
@@ -844,51 +1119,78 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex-1 min-h-0 rounded-xl border border-gray-200 dark:border-zinc-800 bg-[#111827] relative flex items-center justify-center overflow-hidden">
-                  <CabinetWireframe
-                    unit={unit}
-                    zoom={zoom}
-                    rotation={rotation}
-                    selectedPart={selectedPartObj}
-                    selectedPartIndex={selectedPartIndex}
-                    selectedPartName={selectedPartObj?.part || ''}
-                    parts={parts}
-                    presetType={activeProject?.presetType || 'kitchen'}
-                    modelFile={activeProject?.modelFile || null}
-                    modelUrl={activeProject?.modelUrl || null}
-                    focusTrigger={focusTrigger}
-                    resetTrigger={resetTrigger}
-                    isExploded={isExploded}
-                    isExpanded={isDesignExpanded}
-                    onToggleExplode={(nextState) => {
-                      setIsExploded(nextState)
-                      const code = normalizeUnitCode(unit)
-                      triggerToast(
-                        nextState
-                          ? `Exploded 3D cabinet assembly (${formatDim(120)} ${code} displacement)`
-                          : 'Restored assembled 3D cabinet view'
-                      )
-                    }}
-                    onFocusCamera={() => {
-                      setZoom(1)
-                      setFocusTrigger((c) => c + 1)
-                      triggerToast(
-                        selectedPartObj
-                          ? `Focused 3D camera on ${selectedPartObj.num} ${selectedPartObj.part}`
-                          : 'Focused 3D camera on cabinet'
-                      )
-                    }}
-                    onResetCamera={() => {
-                      setZoom(1)
-                      setRotation(0)
-                      setResetTrigger((c) => c + 1)
-                      triggerToast('Reset 3D camera to standard isometric perspective')
-                    }}
-                    onExpandViewer={() => setIsDesignExpanded((prev) => !prev)}
-                    onTriggerToast={triggerToast}
-                    onModelPartsExtracted={handleModelPartsExtracted}
-                    onSelectPart={handle3dSelectPart}
-                  />
+                <div
+                  className={
+                    isFullscreen3d
+                      ? 'flex-1 min-h-0 w-full bg-[#111827] relative flex items-center justify-center overflow-hidden'
+                      : 'flex-1 min-h-0 rounded-xl border border-gray-200 dark:border-zinc-800 bg-[#111827] relative flex items-center justify-center overflow-hidden'
+                  }
+                >
+                  {isOcrActiveProject ? (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-center px-6 py-5 bg-[#111827] text-zinc-300">
+                      <div className="w-11 h-11 rounded-xl bg-zinc-800/90 border border-zinc-700 flex items-center justify-center mb-3">
+                        <FileText className="w-5 h-5 text-[#FACC15]" />
+                      </div>
+                      <p className="text-sm font-extrabold text-zinc-100 tracking-tight">
+                        No 3D Preview for OCR Project
+                      </p>
+                      <p className="mt-1.5 text-xs text-zinc-400 leading-relaxed max-w-xs">
+                        This project was created from a 2D paper cutlist scan. Select any row in the Cutting List to inspect its 2D Part Blueprint below.
+                      </p>
+                      {activeProject?.client && (
+                        <span className="mt-3 inline-flex items-center px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-700 font-mono text-[10.5px] font-bold text-[#FACC15] truncate max-w-full">
+                          {activeProject.client}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <CabinetWireframe
+                      ref={wireframeRef}
+                      activeProjectId={activeProjectId}
+                      unit={unit}
+                      zoom={zoom}
+                      rotation={rotation}
+                      selectedPart={selectedPartObj}
+                      selectedPartIndex={selectedPartIndex}
+                      selectedPartName={selectedPartObj?.part || ''}
+                      parts={parts}
+                      presetType={activeProject?.presetType || 'kitchen'}
+                      modelFile={activeProject?.modelFile || null}
+                      modelUrl={activeProject?.modelUrl || null}
+                      focusTrigger={focusTrigger}
+                      resetTrigger={resetTrigger}
+                      isExploded={isExploded}
+                      isExpanded={isFullscreen3d}
+                      onToggleExplode={(nextState) => {
+                        setIsExploded(nextState)
+                        const code = normalizeUnitCode(unit)
+                        triggerToast(
+                          nextState
+                            ? `Exploded 3D cabinet assembly (${formatDim(120)} ${code} displacement)`
+                            : 'Restored assembled 3D cabinet view'
+                        )
+                      }}
+                      onFocusCamera={() => {
+                        setZoom(1)
+                        setFocusTrigger((c) => c + 1)
+                        triggerToast(
+                          selectedPartObj
+                            ? `Focused 3D camera on ${selectedPartObj.num} ${selectedPartObj.part}`
+                            : 'Focused 3D camera on cabinet'
+                        )
+                      }}
+                      onResetCamera={() => {
+                        setZoom(1)
+                        setRotation(0)
+                        setResetTrigger((c) => c + 1)
+                        triggerToast('Reset 3D camera to standard isometric perspective')
+                      }}
+                      onExpandViewer={() => setIsDesignExpanded((prev) => !prev)}
+                      onTriggerToast={triggerToast}
+                      onModelPartsExtracted={handleModelPartsExtracted}
+                      onSelectPart={handle3dSelectPart}
+                    />
+                  )}
                 </div>
               </div>
             </div>
@@ -908,6 +1210,7 @@ export default function App() {
       <OcrReviewModal
         isOpen={isOcrModalOpen}
         onClose={() => setIsOcrModalOpen(false)}
+        ocrData={ocrData}
         onCommitParts={handleCommitOcrParts}
         fileName={ocrFileName}
         imagePreviewUrl={ocrPreviewUrl}

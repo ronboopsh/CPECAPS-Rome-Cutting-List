@@ -465,11 +465,54 @@ export function getRawSelectedParts(selectedJobIds = ['Job #1', 'Job #2'], sched
 }
 
 /**
+ * Clones a single atomic (unmerged) part row while preserving strict
+ * `qty === meshUuids.length` parity whenever 3D mesh UUIDs are present.
+ */
+function cloneAtomicPart(item) {
+  const { mergedItems: _dropMerged, ...rest } = item || {}
+  const meshUuids = Array.isArray(item?.meshUuids)
+    ? Array.from(new Set(item.meshUuids.filter(Boolean)))
+    : item?.meshUuid
+    ? [item.meshUuid]
+    : []
+  const panelIndices = Array.isArray(item?.panelIndices)
+    ? Array.from(new Set(item.panelIndices.filter((n) => typeof n === 'number')))
+    : typeof item?.panelIndex === 'number'
+    ? [item.panelIndex]
+    : []
+  const sourceJobs =
+    Array.isArray(item?.source_jobs) && item.source_jobs.length > 0
+      ? [...item.source_jobs]
+      : item?.sourceJob
+      ? [item.sourceJob]
+      : ['Job #1']
+
+  return {
+    ...rest,
+    qty: meshUuids.length > 0 ? meshUuids.length : Number(item?.qty) || 1,
+    meshUuid: meshUuids.length === 1 ? meshUuids[0] : item?.meshUuid,
+    meshUuids,
+    panelIndex:
+      panelIndices.length === 1
+        ? panelIndices[0]
+        : typeof item?.panelIndex === 'number'
+        ? item.panelIndex
+        : undefined,
+    panelIndices,
+    source_jobs: sourceJobs,
+    consolidated: false,
+    mergedCount: 1,
+  }
+}
+
+/**
  * Consolidates multiple cutlist schedules or an existing array of parts using
  * dynamic fuzzy matching (`|H_a - H_b| <= 0.5 mm`, `|L_a - L_b| <= 2.0 mm`,
  * `|W_a - W_b| <= 2.0 mm` including transposed L/W, Material, and Corner).
  * Accumulates quantities, sets representative dimensions `Math.max(L_a, L_b)`,
- * and preserves all constituent 3D mesh UUIDs in `consolidatedPart.meshUuids`.
+ * preserves all constituent 3D mesh UUIDs in `consolidatedPart.meshUuids`, and
+ * snapshots original unmerged rows in `consolidatedPart.mergedItems` so
+ * `unmergeConsolidatedParts` can losslessly restore individual rows.
  *
  * @param {Array} partsList - Array of raw part objects from one or more jobs or 3D meshes
  * @param {Object} options - `{ requireStrictCorner: boolean }`
@@ -507,6 +550,11 @@ export function aggregateProjectCutlists(partsList = [], options = {}) {
       ? [item.panelIndex]
       : []
 
+    const atomicItems =
+      Array.isArray(item.mergedItems) && item.mergedItems.length > 0
+        ? item.mergedItems.map(cloneAtomicPart)
+        : [cloneAtomicPart(item)]
+
     const normalizedCandidate = {
       ...item,
       l: normL,
@@ -533,15 +581,23 @@ export function aggregateProjectCutlists(partsList = [], options = {}) {
         adjustmentNote: item.adjustmentNote || '',
         originalDimsMm: item.originalDimsMm || null,
         totalTrimMm: item.totalTrimMm || 0,
-        mergedCount: 1,
+        mergedCount: atomicItems.length,
+        mergedItems: [...atomicItems],
         source_jobs: Array.from(new Set(itemJobs)),
-        partNames: [item.part || item.panelRole || 'Cabinet Panel'],
+        partNames: Array.from(
+          new Set(
+            atomicItems
+              .map((a) => a.part || a.panelRole || 'Cabinet Panel')
+              .filter(Boolean)
+          )
+        ),
         meshUuids: Array.from(new Set(itemUuids)),
         panelIndices: Array.from(new Set(itemPanelIndices)),
       })
     } else {
       matchedGroup.qty += itemQty
-      matchedGroup.mergedCount += 1
+      matchedGroup.mergedCount += atomicItems.length
+      matchedGroup.mergedItems.push(...atomicItems)
       matchedGroup.isOrnament = Boolean(matchedGroup.isOrnament || item.isOrnament)
       matchedGroup.autoAdjusted = Boolean(
         matchedGroup.autoAdjusted || item.autoAdjusted
@@ -565,8 +621,11 @@ export function aggregateProjectCutlists(partsList = [], options = {}) {
           matchedGroup.source_jobs.push(j)
         }
       }
-      if (item.part && !matchedGroup.partNames.includes(item.part)) {
-        matchedGroup.partNames.push(item.part)
+      for (const a of atomicItems) {
+        const name = a.part || a.panelRole
+        if (name && !matchedGroup.partNames.includes(name)) {
+          matchedGroup.partNames.push(name)
+        }
       }
       for (const uuid of itemUuids) {
         if (!matchedGroup.meshUuids.includes(uuid)) {
@@ -585,12 +644,11 @@ export function aggregateProjectCutlists(partsList = [], options = {}) {
   }
 
   const consolidatedParts = groups.map((entry, index) => {
-    const isConsolidated =
-      entry.mergedCount > 1 || entry.source_jobs.length > 1 || entry.qty > 1
+    const wasMerged = entry.mergedItems.length > 1 || entry.source_jobs.length > 1
     const unifiedName = formatConsolidatedRoleName(entry.partNames)
     const meshUuids = Array.isArray(entry.meshUuids) ? entry.meshUuids : []
     const syncedQty = meshUuids.length > 0 ? meshUuids.length : entry.qty
-    return {
+    const rowOut = {
       ...entry,
       id: entry.id || index + 1,
       num: `#${index + 1}`,
@@ -602,10 +660,18 @@ export function aggregateProjectCutlists(partsList = [], options = {}) {
       adjustmentNote: entry.adjustmentNote || '',
       originalDimsMm: entry.originalDimsMm || null,
       totalTrimMm: entry.totalTrimMm || 0,
+      meshUuid: meshUuids.length === 1 ? meshUuids[0] : undefined,
       meshUuids,
       panelIndices: entry.panelIndices || [],
-      consolidated: isConsolidated,
+      consolidated: wasMerged,
+      mergedCount: entry.mergedItems.length,
     }
+    if (entry.mergedItems.length > 1) {
+      rowOut.mergedItems = entry.mergedItems
+    } else {
+      delete rowOut.mergedItems
+    }
+    return rowOut
   })
 
   const totalRawRows = partsList.length
@@ -618,6 +684,122 @@ export function aggregateProjectCutlists(partsList = [], options = {}) {
       totalRawRows,
       totalConsolidatedRows,
       duplicateRowsEliminated: Math.max(0, totalRawRows - totalConsolidatedRows),
+      totalPieces,
+    },
+  }
+}
+
+/**
+ * Separates all merged panel rows back into their exact pre-consolidated
+ * individual rows while preserving any non-merged rows (including rows
+ * manually added or edited after consolidation).
+ * Restores original per-panel quantities, individual part names, single-job
+ * `source_jobs` tags, and strict `qty === meshUuids.length` parity for 3D
+ * highlight synchronization.
+ *
+ * @param {Array} partsList - Active cutting list rows
+ * @returns {Object} `{ parts, stats }`
+ */
+export function unmergeConsolidatedParts(partsList = []) {
+  const restored = []
+  let unmergedGroupCount = 0
+  const seenIds = new Set()
+
+  const ensureUniqueId = (candidateId, fallbackIdx) => {
+    const base = candidateId ?? `unmerged-${Date.now()}-${fallbackIdx}`
+    if (!seenIds.has(base)) {
+      seenIds.add(base)
+      return base
+    }
+    let suffix = 1
+    while (seenIds.has(`${base}-${suffix}`)) {
+      suffix += 1
+    }
+    const deduped = `${base}-${suffix}`
+    seenIds.add(deduped)
+    return deduped
+  }
+
+  for (const row of partsList) {
+    if (Array.isArray(row?.mergedItems) && row.mergedItems.length > 1) {
+      unmergedGroupCount += 1
+      row.mergedItems.forEach((orig, childIdx) => {
+        const clean = cloneAtomicPart(orig)
+        const meshUuids = Array.isArray(clean.meshUuids) ? clean.meshUuids : []
+        const qty = meshUuids.length > 0 ? meshUuids.length : Number(clean.qty) || 1
+        restored.push({
+          ...clean,
+          id: ensureUniqueId(clean.id, restored.length + childIdx),
+          qty,
+          meshUuid: meshUuids.length === 1 ? meshUuids[0] : clean.meshUuid,
+          meshUuids,
+          consolidated: false,
+          mergedCount: 1,
+        })
+      })
+    } else if (
+      row?.consolidated &&
+      Array.isArray(row?.meshUuids) &&
+      row.meshUuids.length > 1
+    ) {
+      unmergedGroupCount += 1
+      row.meshUuids.forEach((uuid, childIdx) => {
+        const { mergedItems: _drop, ...rest } = row
+        const pIdx =
+          Array.isArray(row.panelIndices) &&
+          typeof row.panelIndices[childIdx] === 'number'
+            ? row.panelIndices[childIdx]
+            : row.panelIndex
+        const singleJob =
+          Array.isArray(row.source_jobs) && row.source_jobs.length > 0
+            ? [row.source_jobs[Math.min(childIdx, row.source_jobs.length - 1)]]
+            : ['Job #1']
+        restored.push({
+          ...rest,
+          id: ensureUniqueId(
+            `${row.id}-part-${childIdx + 1}`,
+            restored.length + childIdx
+          ),
+          qty: 1,
+          meshUuid: uuid,
+          meshUuids: [uuid],
+          panelIndex: pIdx,
+          panelIndices: typeof pIdx === 'number' ? [pIdx] : [],
+          source_jobs: singleJob,
+          consolidated: false,
+          mergedCount: 1,
+        })
+      })
+    } else {
+      const { mergedItems: _drop, ...rest } = row
+      const meshUuids = Array.isArray(row?.meshUuids)
+        ? [...row.meshUuids.filter(Boolean)]
+        : row?.meshUuid
+        ? [row.meshUuid]
+        : []
+      restored.push({
+        ...rest,
+        id: ensureUniqueId(row?.id, restored.length),
+        meshUuid: meshUuids.length === 1 ? meshUuids[0] : row?.meshUuid,
+        meshUuids,
+        consolidated: false,
+        mergedCount: 1,
+      })
+    }
+  }
+
+  const reindexed = restored.map((item, idx) => ({
+    ...item,
+    num: `#${idx + 1}`,
+  }))
+
+  const totalPieces = reindexed.reduce((acc, p) => acc + (Number(p.qty) || 1), 0)
+
+  return {
+    parts: reindexed,
+    stats: {
+      unmergedGroupCount,
+      restoredRowCount: reindexed.length,
       totalPieces,
     },
   }
@@ -641,6 +823,9 @@ export function sortPartsForRipCuts(partsList = []) {
     qty: Number(p.qty) || 1,
     meshUuids: Array.isArray(p.meshUuids) ? [...p.meshUuids] : [],
     panelIndices: Array.isArray(p.panelIndices) ? [...p.panelIndices] : [],
+    ...(Array.isArray(p.mergedItems)
+      ? { mergedItems: p.mergedItems.map(cloneAtomicPart) }
+      : {}),
   }))
 
   cloned.sort((a, b) => {

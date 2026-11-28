@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState, forwardRef, useImperativeHandle } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
@@ -528,29 +528,34 @@ const FULLSCREEN_WAREHOUSE_TOOLS = [
   },
 ]
 
-export default function CabinetWireframe({
-  unit = 'mm',
-  zoom = 1,
-  rotation = 0,
-  selectedPart = null,
-  selectedPartIndex = null,
-  selectedPartName = '',
-  parts = [],
-  presetType = 'kitchen',
-  modelFile = null,
-  modelUrl = null,
-  onSelectPart = null,
-  onModelPartsExtracted = null,
-  focusTrigger = 0,
-  resetTrigger = 0,
-  isExploded: externalIsExploded = undefined,
-  onToggleExplode: externalOnToggleExplode = null,
-  onFocusCamera = null,
-  onResetCamera = null,
-  onExpandViewer = null,
-  onTriggerToast = null,
-  isExpanded = false,
-}) {
+const CabinetWireframe = forwardRef(function CabinetWireframe(
+  {
+    activeProjectId = null,
+    onSnapshotsReady = null,
+    unit = 'mm',
+    zoom = 1,
+    rotation = 0,
+    selectedPart = null,
+    selectedPartIndex = null,
+    selectedPartName = '',
+    parts = [],
+    presetType = 'kitchen',
+    modelFile = null,
+    modelUrl = null,
+    onSelectPart = null,
+    onModelPartsExtracted = null,
+    focusTrigger = 0,
+    resetTrigger = 0,
+    isExploded: externalIsExploded = undefined,
+    onToggleExplode: externalOnToggleExplode = null,
+    onFocusCamera = null,
+    onResetCamera = null,
+    onExpandViewer = null,
+    onTriggerToast = null,
+    isExpanded = false,
+  },
+  ref
+) {
   const containerRef = useRef(null)
   const canvasRef = useRef(null)
 
@@ -597,6 +602,13 @@ export default function CabinetWireframe({
   unitRef.current = unit
   const onTriggerToastRef = useRef(onTriggerToast)
   onTriggerToastRef.current = onTriggerToast
+  const onExpandViewerRef = useRef(onExpandViewer)
+  onExpandViewerRef.current = onExpandViewer
+  const activeProjectIdRef = useRef(activeProjectId)
+  activeProjectIdRef.current = activeProjectId
+  const onSnapshotsReadyRef = useRef(onSnapshotsReady)
+  onSnapshotsReadyRef.current = onSnapshotsReady
+  const snapshotCacheRef = useRef(new Map())
 
   const measureStateRef = useRef({
     start: null,
@@ -1112,6 +1124,18 @@ export default function CabinetWireframe({
       bounds: preset.bounds,
     })
     setModelBoundsSummary(preset.bounds)
+
+    const cachePid = activeProjectIdRef.current
+    if (cachePid && rendererRef.current && group.children.length > 0) {
+      requestAnimationFrame(() => {
+        if (activeProjectIdRef.current !== cachePid || !cabinetGroupRef.current) return
+        const views = captureViewsFromGroup(cabinetGroupRef.current)
+        if (views) {
+          snapshotCacheRef.current.set(cachePid, views)
+          onSnapshotsReadyRef.current?.(cachePid, views)
+        }
+      })
+    }
   }
 
   // Mount uploaded 3D model (.dae or .obj) with compound mesh decomposition, redundant top merging & role classification
@@ -1386,7 +1410,406 @@ export default function CabinetWireframe({
           ? `${label} (${panelCount} ${panelCount === 1 ? 'panel' : 'panels'} · ${hwCount} ${hwCount === 1 ? 'ornament' : 'ornaments'})`
           : `${label} (${panelCount} ${panelCount === 1 ? 'panel' : 'panels'})`,
     })
+
+    const cachePid = activeProjectIdRef.current
+    if (cachePid && rendererRef.current && group.children.length > 0) {
+      requestAnimationFrame(() => {
+        if (activeProjectIdRef.current !== cachePid || !cabinetGroupRef.current) return
+        const views = captureViewsFromGroup(cabinetGroupRef.current)
+        if (views) {
+          snapshotCacheRef.current.set(cachePid, views)
+          onSnapshotsReadyRef.current?.(cachePid, views)
+        }
+      })
+    }
   }
+
+  // Dispose a temporary offscreen Three.js Group without touching `meshListRef`
+  const disposeTempGroup = (group) => {
+    if (!group) return
+    while (group.children.length > 0) {
+      const child = group.children[0]
+      group.remove(child)
+      child.traverse?.((obj) => {
+        if (obj.geometry) obj.geometry.dispose()
+        if (obj.material) {
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach((m) => m.dispose())
+          } else {
+            obj.material.dispose()
+          }
+        }
+      })
+    }
+  }
+
+  // Apply exploded offset to any Three.js Group (live or temporary offscreen)
+  const applyGroupExplosion = (
+    group,
+    progressVal,
+    explodeDistance = EXPLODE_MAX_DISTANCE_MM
+  ) => {
+    if (!group) return
+    group.traverse((obj) => {
+      if (obj.isMesh && obj.userData?.basePosition && obj.userData?.explodeDir) {
+        obj.position
+          .copy(obj.userData.basePosition)
+          .addScaledVector(obj.userData.explodeDir, explodeDistance * progressVal)
+      }
+    })
+    group.updateMatrixWorld(true)
+  }
+
+  // Capture 4 print-friendly SketchUp-style technical PNG renders of a Three.js Group
+  const captureViewsFromGroup = (group) => {
+    const scene = sceneRef.current
+    const camera = cameraRef.current
+    const renderer = rendererRef.current
+    const controls = controlsRef.current
+    const grid = gridHelperRef.current
+    if (!scene || !camera || !renderer || !group || group.children.length === 0) {
+      return null
+    }
+
+    const origBg = scene.background
+      ? scene.background.clone()
+      : new THREE.Color(0x111827)
+    const origGridVis = grid ? grid.visible : true
+    const origCamPos = camera.position.clone()
+    const origCamNear = camera.near
+    const origCamFar = camera.far
+    const origAspect = camera.aspect
+    const origTarget = controls ? controls.target.clone() : new THREE.Vector3()
+    const origSize = new THREE.Vector2()
+    renderer.getSize(origSize)
+    const origPixelRatio = renderer.getPixelRatio()
+    const origExplode = explodeProgressRef.current
+    const isLiveGroup = group === cabinetGroupRef.current
+
+    const VIEW_SPECS = [
+      {
+        key: 'frontIso',
+        width: 720,
+        height: 600,
+        explode: 0,
+        dir: new THREE.Vector3(-1.1, 0.7, 1.35).normalize(),
+      },
+      {
+        key: 'backIso',
+        width: 720,
+        height: 600,
+        explode: 0,
+        dir: new THREE.Vector3(1.15, 0.7, -1.35).normalize(),
+      },
+      {
+        key: 'explodedIso',
+        width: 960,
+        height: 520,
+        explode: 0.55,
+        dir: new THREE.Vector3(1.15, 0.8, 1.25).normalize(),
+      },
+      {
+        key: 'frontElevation',
+        width: 960,
+        height: 520,
+        explode: 0,
+        dir: new THREE.Vector3(0, 0.04, 1).normalize(),
+      },
+    ]
+
+    const views = {}
+
+    try {
+      scene.background = new THREE.Color(0xf3f4f6)
+      if (grid) grid.visible = false
+
+      // Temporarily override panel materials & edge outlines to crisp print-friendly SketchUp shading
+      group.traverse((obj) => {
+        if (obj.isMesh && obj.material) {
+          obj.material.color?.setHex(0xffffff)
+          if (obj.material.emissive) obj.material.emissive.setHex(0x000000)
+          obj.material.emissiveIntensity = 0
+          obj.material.opacity = 1.0
+          obj.material.transparent = false
+          obj.material.depthWrite = true
+          obj.material.needsUpdate = true
+        } else if (obj.userData?.isEdgeOutline && obj.material) {
+          obj.material.color?.setHex(0x1f2937)
+          obj.material.opacity = 1.0
+          obj.material.transparent = false
+          obj.material.needsUpdate = true
+        }
+      })
+
+      renderer.setPixelRatio(1)
+
+      VIEW_SPECS.forEach((spec) => {
+        if (isLiveGroup) {
+          updateExplodedPositions(spec.explode)
+        } else {
+          applyGroupExplosion(group, spec.explode)
+        }
+
+        const box = new THREE.Box3().setFromObject(group)
+        if (box.isEmpty()) return
+
+        const center = box.getCenter(new THREE.Vector3())
+        const sphere = box.getBoundingSphere(new THREE.Sphere())
+
+        renderer.setSize(spec.width, spec.height, false)
+        camera.aspect = spec.width / spec.height
+        const maxDim = Math.max(sphere.radius * 2, 1)
+        camera.near = Math.max(0.001, maxDim / 500)
+        camera.far = Math.max(20000, maxDim * 50)
+        camera.updateProjectionMatrix()
+
+        const vFov = camera.fov * (Math.PI / 180)
+        const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect)
+        const minFov = Math.min(vFov, hFov)
+        const distance = Math.max(
+          (sphere.radius / Math.sin(minFov / 2)) * 1.18,
+          100
+        )
+
+        camera.position.copy(center).addScaledVector(spec.dir, distance)
+        camera.lookAt(center)
+        renderer.render(scene, camera)
+        views[spec.key] = renderer.domElement.toDataURL('image/png')
+      })
+
+      return views
+    } finally {
+      scene.background = origBg
+      if (grid) grid.visible = origGridVis
+
+      if (isLiveGroup) {
+        updateExplodedPositions(origExplode)
+        applyVisualStyles()
+      } else {
+        applyGroupExplosion(group, 0)
+      }
+
+      renderer.setPixelRatio(origPixelRatio)
+      renderer.setSize(origSize.x, origSize.y, false)
+      camera.near = origCamNear
+      camera.far = origCamFar
+      camera.aspect = origAspect
+      camera.updateProjectionMatrix()
+      camera.position.copy(origCamPos)
+      if (controls) {
+        controls.target.copy(origTarget)
+        controls.update()
+      } else {
+        camera.lookAt(origTarget)
+      }
+      renderer.render(scene, camera)
+    }
+  }
+
+  // Build an offscreen temporary procedural preset group for multi-project snapshot capture
+  const buildTempPresetGroup = (type = 'kitchen') => {
+    const tempGroup = new THREE.Group()
+    const preset = PRESET_CONFIGS[type] || PRESET_CONFIGS.kitchen
+
+    preset.panels.forEach((panel, idx) => {
+      const [w, h, d] = panel.dims
+      const geometry = new THREE.BoxGeometry(w, h, d)
+      const material = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.45,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+      })
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.position.set(...panel.pos)
+      mesh.name = panel.partName
+      mesh.userData = {
+        partName: panel.partName,
+        panelRole: panel.partName,
+        category: panel.category,
+        panelIndex: idx,
+        basePosition: mesh.position.clone(),
+      }
+      const edgesGeo = new THREE.EdgesGeometry(geometry, 28)
+      const edgesMat = new THREE.LineBasicMaterial({ color: 0x1f2937 })
+      const edgeLines = new THREE.LineSegments(edgesGeo, edgesMat)
+      edgeLines.userData = { isEdgeOutline: true }
+      mesh.add(edgeLines)
+      tempGroup.add(mesh)
+    })
+
+    classifyCabinetPanels(tempGroup, { preserveExplicitName: true })
+    return tempGroup
+  }
+
+  // Load a project's uploaded .dae/.obj model into a temporary offscreen group for snapshot capture
+  const loadTempModelGroup = async (proj) => {
+    const mUrl = proj?.modelUrl || null
+    const mFile = proj?.modelFile || null
+    const fileName =
+      mFile?.name ||
+      (typeof mUrl === 'string' ? mUrl.split('/').pop() : '') ||
+      'Uploaded Model'
+    const ext = fileName.split('.').pop()?.toLowerCase() || ''
+    const mimeType = mFile?.type?.toLowerCase() || ''
+    const isDae = ext === 'dae' || mimeType.includes('collada')
+    const isObj = ext === 'obj'
+
+    const prepareLoadedObject = (loadedObject) => {
+      if (!loadedObject) return null
+      const { meshes: normalizedMeshes } = normalizeLoadedCabinetModel(loadedObject)
+      if (!normalizedMeshes || normalizedMeshes.length === 0) return null
+
+      const {
+        panels: classifiedPanels = [],
+        hardware: classifiedHardware = [],
+      } = classifyCabinetPanels(loadedObject, {
+        tolerance: 10,
+        preserveExplicitName: false,
+      })
+
+      const applyPrintMesh = (mesh, explodeDir) => {
+        mesh.material = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: 0.4,
+          metalness: 0.05,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+        })
+        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 28)
+        const edgesMat = new THREE.LineBasicMaterial({ color: 0x1f2937 })
+        const edgeLines = new THREE.LineSegments(edgesGeo, edgesMat)
+        edgeLines.userData = { isEdgeOutline: true }
+        mesh.add(edgeLines)
+        mesh.userData = {
+          ...mesh.userData,
+          basePosition: mesh.position.clone(),
+          explodeDir: explodeDir ? explodeDir.clone() : new THREE.Vector3(),
+        }
+      }
+
+      classifiedPanels.forEach((rec) => applyPrintMesh(rec.mesh, rec.explodeDir))
+      classifiedHardware.forEach((hwRec) =>
+        applyPrintMesh(hwRec.mesh, hwRec.explodeDir)
+      )
+
+      const wrapper = new THREE.Group()
+      wrapper.add(loadedObject)
+      wrapper.updateMatrixWorld(true)
+      return wrapper
+    }
+
+    try {
+      if (isDae && mUrl) {
+        const loadingManager = new THREE.LoadingManager()
+        loadingManager.setURLModifier((url) => {
+          if (
+            url !== mUrl &&
+            /\.(jpe?g|png|gif|bmp|webp|tga)(\?.*)?$/i.test(url)
+          ) {
+            return 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+          }
+          return url
+        })
+        const loader = new ColladaLoader(loadingManager)
+        const collada = await new Promise((resolve, reject) => {
+          loader.load(mUrl, resolve, undefined, reject)
+        })
+        const prepared = prepareLoadedObject(collada?.scene)
+        if (prepared) return prepared
+      } else if (isObj && mUrl) {
+        const loader = new OBJLoader()
+        const objGroup = await new Promise((resolve, reject) => {
+          loader.load(mUrl, resolve, undefined, reject)
+        })
+        const prepared = prepareLoadedObject(objGroup)
+        if (prepared) return prepared
+      } else if (mFile instanceof File && (isDae || isObj)) {
+        const text = await mFile.text()
+        const loaded = isDae
+          ? new ColladaLoader().parse(text, '')?.scene
+          : new OBJLoader().parse(text)
+        const prepared = prepareLoadedObject(loaded)
+        if (prepared) return prepared
+      }
+    } catch (err) {
+      console.warn('Offscreen model snapshot load failed, falling back to preset:', err)
+    }
+
+    return buildTempPresetGroup(proj?.presetType || 'kitchen')
+  }
+
+  // Imperative snapshot API exposed to App.jsx for Excel .xlsx embedding
+  useImperativeHandle(ref, () => ({
+    captureCurrentViews: () => {
+      if (!cabinetGroupRef.current) return null
+      const views = captureViewsFromGroup(cabinetGroupRef.current)
+      if (views && activeProjectIdRef.current) {
+        snapshotCacheRef.current.set(activeProjectIdRef.current, views)
+      }
+      return views
+    },
+    captureViewsForProjects: async (projectList = []) => {
+      const results = {}
+      const scene = sceneRef.current
+      const liveGroup = cabinetGroupRef.current
+      const renderer = rendererRef.current
+      const camera = cameraRef.current
+      if (!scene || !renderer || !camera || !Array.isArray(projectList)) {
+        return results
+      }
+
+      for (const proj of projectList) {
+        const pid = proj?.id
+        if (!pid) continue
+
+        if (
+          pid === activeProjectIdRef.current &&
+          liveGroup &&
+          liveGroup.children.length > 0
+        ) {
+          const views = captureViewsFromGroup(liveGroup)
+          if (views) {
+            snapshotCacheRef.current.set(pid, views)
+            results[pid] = views
+          }
+          continue
+        }
+
+        if (snapshotCacheRef.current.has(pid)) {
+          results[pid] = snapshotCacheRef.current.get(pid)
+          continue
+        }
+
+        const tempGroup =
+          proj.modelUrl || proj.modelFile
+            ? await loadTempModelGroup(proj)
+            : buildTempPresetGroup(proj.presetType || 'kitchen')
+
+        if (!tempGroup) continue
+
+        const prevLiveVis = liveGroup ? liveGroup.visible : true
+        try {
+          if (liveGroup) liveGroup.visible = false
+          scene.add(tempGroup)
+          const views = captureViewsFromGroup(tempGroup)
+          if (views) {
+            snapshotCacheRef.current.set(pid, views)
+            results[pid] = views
+          }
+        } finally {
+          scene.remove(tempGroup)
+          disposeTempGroup(tempGroup)
+          if (liveGroup) liveGroup.visible = prevLiveVis
+          renderer.render(scene, camera)
+        }
+      }
+
+      return results
+    },
+  }))
 
   // 1. Initialize Three.js Scene, Camera, Lighting, Grid, OrbitControls, and Raycaster
   useEffect(() => {
@@ -1408,6 +1831,7 @@ export default function CabinetWireframe({
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     })
     renderer.setSize(width, height)
@@ -1804,10 +2228,8 @@ export default function CabinetWireframe({
       cameraRef.current.aspect = width / height
       cameraRef.current.updateProjectionMatrix()
 
-      // Force re-apply active selection highlight
-      if (selectedPartIndex !== null) {
-        highlightMeshByIndex(selectedPartIndex)
-      }
+      // Force re-apply visual styles & active selection highlight
+      applyVisualStyles()
     }
     handleResize()
     const rafId = requestAnimationFrame(handleResize)
@@ -2076,10 +2498,12 @@ export default function CabinetWireframe({
         e.preventDefault()
         setActiveTool('pan')
       } else if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         if (measureStateRef.current.start || measureStateRef.current.end) {
-          e.preventDefault()
-          e.stopPropagation()
           clearMeasurement()
+        } else {
+          onExpandViewerRef.current?.()
         }
       }
     }
@@ -2101,7 +2525,9 @@ export default function CabinetWireframe({
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full min-h-0 bg-[#111827] flex items-center justify-center overflow-hidden select-none rounded-xl"
+      className={`relative w-full h-full min-h-0 bg-[#111827] flex items-center justify-center overflow-hidden select-none ${
+        isExpanded ? '' : 'rounded-xl'
+      }`}
     >
       {/* Interactive Three.js WebGL Canvas */}
       <canvas ref={canvasRef} className="w-full h-full block outline-none" />
@@ -2367,4 +2793,6 @@ export default function CabinetWireframe({
       </div>
     </div>
   )
-}
+})
+
+export default CabinetWireframe

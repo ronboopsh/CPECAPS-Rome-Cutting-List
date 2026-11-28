@@ -328,10 +328,12 @@ def _chk_cad() -> tuple:
  
 def _chk_ocr() -> tuple:
     from backend import ocr_service as o
+    if getattr(o, "HAS_RAPIDOCR", False):
+        return GREEN, "RC-000", "engine: rapidocr"
     if o.HAS_EASYOCR:
         return GREEN, "RC-000", "engine: easyocr"
     if o.HAS_TESSERACT:
-        return AMBER, "RC-204", "engine: tesseract (fallback; EasyOCR not installed)"
+        return AMBER, "RC-204", "engine: tesseract (fallback)"
     return RED, "RC-202", "no OCR engine installed"
  
  
