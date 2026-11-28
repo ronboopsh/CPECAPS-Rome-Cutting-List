@@ -8,6 +8,7 @@ import CuttingListTable from './components/CuttingListTable'
 import ProjectSidebar from './components/ProjectSidebar'
 import PartBlueprintInspector from './components/PartBlueprintInspector'
 import OcrReviewModal, { DEFAULT_OCR_EXTRACTED_ROWS } from './components/OcrReviewModal'
+import HelpGuideModal from './components/HelpGuideModal'
 import {
   PROJECT_SCHEDULES,
   getRawSelectedParts,
@@ -42,6 +43,8 @@ const INITIAL_SELECTED_JOBS = ['Job #1', 'Job #2']
 export default function App() {
   // Interactive Carpenter Home / Splash Screen state
   const [showHomeScreen, setShowHomeScreen] = useState(true)
+  // Interactive "How It Works" Help Guide overlay modal state
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
 
   // Light / Dark Mode Theme state with localStorage persistence
   const [theme, setTheme] = useState(() => {
@@ -614,14 +617,18 @@ export default function App() {
 
     const nextNum = Object.keys(projects).length + 1
     const jobId = `Job #${nextNum}`
-    const cleanedFromFile = String(ocrFileName || '')
+    const cleanedFileName = String(ocrFileName || '')
       .replace(/\.[^/.]+$/, '')
       .replace(/[_-]+/g, ' ')
       .trim()
-    const cleanName =
-      String(customProjectName || '').trim() || cleanedFromFile || `OCR Scan ${nextNum}`
-    const shortLabel = `Job ${nextNum} (${cleanName})`
-    const fullName = `${jobId}: ${cleanName}`
+    const resolvedTitle = (
+      String(customProjectName || '').trim() ||
+      String(ocrData?.project_title || '').trim() ||
+      cleanedFileName ||
+      `OCR Scan ${nextNum}`
+    ).trim()
+    const shortLabel = `Job ${nextNum} (${resolvedTitle})`
+    const fullName = `${jobId}: ${resolvedTitle}`
 
     const baseTs = Date.now()
     const taggedParts = safeRows.map((row, idx) => {
@@ -796,19 +803,8 @@ export default function App() {
   const handleNavClick = (label) => {
     if (label === 'Home') {
       setShowHomeScreen(true)
-    } else if (label === 'Data') {
-      handleExportCsv()
-    } else if (label === 'Browse') {
-      if (uploadMode === 'ocr') {
-        ocrInputRef.current?.click()
-      } else {
-        cadInputRef.current?.click()
-      }
-    } else if (label === 'Tools') {
-      setZoom((z) => (z === 1 ? 1.15 : 1))
-      triggerToast('Toggled 3D cabinet wireframe inspection zoom')
-    } else {
-      triggerToast(`${label} module active`)
+    } else if (label === 'Help') {
+      setIsHelpOpen(true)
     }
   }
 
@@ -955,7 +951,7 @@ export default function App() {
       )}
 
       {/* ============================================================
-          TWO-TIER INDUSTRIAL TOP BAR (`Header.jsx`)
+          SINGLE-TIER INDUSTRIAL TOP BAR (`Header.jsx`)
          ============================================================ */}
       <Header
         theme={theme}
@@ -963,9 +959,7 @@ export default function App() {
         toastMessage={toastMessage}
         onNavClick={handleNavClick}
         onOpenSplash={() => setShowHomeScreen(true)}
-        onTriggerToast={triggerToast}
-        logoPath={LOGO_IMAGE_PATH}
-        preferCustomLogo={PREFER_CUSTOM_LOGO_PNG}
+        onOpenHelp={() => setIsHelpOpen(true)}
       />
 
       {/* ============================================================
@@ -1215,6 +1209,14 @@ export default function App() {
         fileName={ocrFileName}
         imagePreviewUrl={ocrPreviewUrl}
         initialRows={DEFAULT_OCR_EXTRACTED_ROWS}
+      />
+
+      {/* ============================================================
+          INTERACTIVE "HOW IT WORKS" HELP GUIDE OVERLAY (`HelpGuideModal.jsx`)
+         ============================================================ */}
+      <HelpGuideModal
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
       />
     </div>
   )

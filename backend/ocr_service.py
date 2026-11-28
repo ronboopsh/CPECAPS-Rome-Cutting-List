@@ -284,8 +284,10 @@ def _quad_from_outer_lines(
 def straighten_table(
     norm_gray: np.ndarray, grid_bin: np.ndarray
 ) -> Tuple[np.ndarray, np.ndarray, bool]:
-    """Detect the main table quadrilateral (including any companion title box
-    directly above it) and perspective-warp both `norm_gray` and `grid_bin` flat.
+    """Detect the main table quadrilateral and perspective-warp both `norm_gray`
+    and `grid_bin` flat with extra vertical headroom (`extra_top`) above the
+    table's top edge so detached or unbordered project title banners remain
+    intact and deskewed right above the header row.
     """
     h, w = grid_bin.shape
     h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(60, w // 18), 1))
@@ -309,33 +311,18 @@ def straighten_table(
     if main_area < 0.15 * (h * w):
         return norm_gray, grid_bin, False
 
-    mx, my, mw, mh = cv2.boundingRect(main_cnt)
-    selected_contours = [main_cnt]
-
-    # Include a separate wide title box sitting immediately above the main table
-    for cnt in contours[1:]:
-        cx, cy, cw, ch = cv2.boundingRect(cnt)
-        if cw < 0.45 * mw or ch < 14 or ch > 0.25 * mh:
-            continue
-        v_gap = my - (cy + ch)
-        if -10 <= v_gap <= max(45, int(h * 0.08)):
-            overlap_x = min(mx + mw, cx + cw) - max(mx, cx)
-            if overlap_x >= 0.65 * cw:
-                selected_contours.append(cnt)
-
     region_mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.drawContours(region_mask, selected_contours, -1, 255, thickness=cv2.FILLED)
+    cv2.drawContours(region_mask, [main_cnt], -1, 255, thickness=cv2.FILLED)
     region_mask = cv2.dilate(
         region_mask, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9)), iterations=1
     )
 
-    # 1) Try exact 4-outer-line intersection first (preserves notched corners)
+    # 1) Try exact 4-outer-line intersection on the main table first
     quad = _quad_from_outer_lines(h_lines, v_lines, region_mask, (h, w))
 
     # 2) Fallback to approxPolyDP / convex-hull extreme corners
     if quad is None:
-        all_pts = np.vstack(selected_contours)
-        hull = cv2.convexHull(all_pts)
+        hull = cv2.convexHull(main_cnt)
         peri = cv2.arcLength(hull, True)
         for eps in (0.015, 0.02, 0.03, 0.04, 0.05):
             approx = cv2.approxPolyDP(hull, eps * peri, True)
@@ -358,22 +345,50 @@ def straighten_table(
 
     tl, tr, br, bl = quad
     dst_w = int(round(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))))
-    dst_h = int(round(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))))
-    if dst_w < 120 or dst_h < 80:
+    table_h = int(round(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))))
+    if dst_w < 120 or table_h < 80:
         return norm_gray, grid_bin, False
 
+    # Project the top edge upward along left/right edge vectors (TL - BL) and (TR - BR)
+    # by up to 24% of table height (clamped inside image bounds) to capture any
+    # detached title banner sitting above the main table grid.
+    target_ratio = 0.24
+    v_left = tl - bl
+    v_right = tr - br
+
+    def _max_ratio_in_bounds(pt: np.ndarray, vec: np.ndarray, cap: float) -> float:
+        r = cap
+        px, py = float(pt[0]), float(pt[1])
+        vx, vy = float(vec[0]), float(vec[1])
+        if vy < -1e-6:
+            r = min(r, max(0.0, py / (-vy)))
+        elif vy > 1e-6:
+            r = min(r, max(0.0, (h - 1 - py) / vy))
+        if vx < -1e-6:
+            r = min(r, max(0.0, px / (-vx)))
+        elif vx > 1e-6:
+            r = min(r, max(0.0, (w - 1 - px) / vx))
+        return max(0.0, r)
+
+    eff_ratio = min(
+        _max_ratio_in_bounds(tl, v_left, target_ratio),
+        _max_ratio_in_bounds(tr, v_right, target_ratio),
+    )
+    extra_top = int(round(table_h * eff_ratio))
+
     margin = 12
+    y_table_top = margin + extra_top
     dst_pts = np.array(
         [
-            [margin, margin],
-            [dst_w + margin, margin],
-            [dst_w + margin, dst_h + margin],
-            [margin, dst_h + margin],
+            [margin, y_table_top],
+            [dst_w + margin, y_table_top],
+            [dst_w + margin, y_table_top + table_h],
+            [margin, y_table_top + table_h],
         ],
         dtype=np.float32,
     )
     out_w = dst_w + 2 * margin
-    out_h = dst_h + 2 * margin
+    out_h = table_h + extra_top + 2 * margin
 
     M = cv2.getPerspectiveTransform(quad, dst_pts)
     warped_gray = cv2.warpPerspective(
@@ -901,7 +916,7 @@ def _parse_numeric_cell(text: str, conf: float) -> Tuple[Optional[float], float]
 def _clean_edgeband(text: str) -> str:
     """Normalize edgeband codes (`1L`, `2L`, `1W`, `2W`, `all sides`, `None`)."""
     raw = re.sub(r"\s+", " ", str(text or "")).strip()
-    if not raw or re.fullmatch(r"[-–—_.·•,~=:]+", raw):
+    if not raw or re.fullmatch(r"[-–—_.·•,~=:?]+", raw):
         return "None"
     if re.search(r"all\s*sides?", raw, re.I):
         return "all sides"
@@ -955,17 +970,290 @@ def _fmt_dim(v: float) -> Any:
     return int(v) if float(v).is_integer() else round(float(v), 2)
 
 
+def _clean_project_title(text: str) -> str:
+    """Clean OCR output for a sheet title banner and reject non-title artifacts."""
+    raw = str(text or "")
+    # Strip stray box/border artifacts
+    s = re.sub(r"[|_\[\]{}<>~`\\]+", " ", raw)
+    # Remove camera date/time stamps (e.g. 28/11/2026, 2026-11-28, 14:32:05)
+    s = re.sub(r"\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b", " ", s)
+    s = re.sub(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?\b", " ", s, flags=re.I)
+    s = re.sub(r"\s+", " ", s).strip(" -–—:.,;/")
+    if len(s) < 3:
+        return ""
+    if len(re.findall(r"[A-Za-z]", s)) < 2:
+        return ""
+    lower = s.lower()
+    if any(phrase in lower for phrase in BANNER_SKIP_PHRASES):
+        return ""
+    alpha_words = re.findall(r"[a-z]+", lower)
+    if alpha_words and all(w in HEADER_WORDS for w in alpha_words):
+        return ""
+    return s
+
+
+def _remove_grid_lines_from_strip(
+    crop_gray: np.ndarray, crop_bin: Optional[np.ndarray] = None
+) -> np.ndarray:
+    """Paint over long horizontal and vertical box border lines inside a title
+    crop so detached box edges (e.g. a left border offset from column 0) never
+    inflate the text bounding box or inject '|' artifacts.
+    """
+    if crop_gray is None or crop_gray.size == 0:
+        return crop_gray
+    sh, sw = crop_gray.shape
+    if sh < 8 or sw < 16:
+        return crop_gray
+    cleaned = crop_gray.copy()
+    if crop_bin is None or crop_bin.shape != crop_gray.shape:
+        bin_mask = (crop_gray < 175).astype(np.uint8) * 255
+    else:
+        bin_mask = crop_bin
+    hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(40, sw // 10), 1))
+    vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(16, min(32, int(sh * 0.65)))))
+    h_mask = cv2.morphologyEx(bin_mask, cv2.MORPH_OPEN, hk)
+    v_mask = cv2.morphologyEx(bin_mask, cv2.MORPH_OPEN, vk)
+    line_mask = cv2.dilate(
+        cv2.bitwise_or(h_mask, v_mask),
+        cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)),
+        iterations=1,
+    )
+    cleaned[line_mask > 0] = 255
+    return cleaned
+
+
+def _trim_isolated_border_specks(crop_gray: np.ndarray) -> np.ndarray:
+    """Drop narrow isolated ink fragments (e.g. a leftover 1-10px vertical
+    box border segment) separated by a wide blank gap (>= 40px) from the main
+    title text, while preserving all multi-character text clusters.
+    """
+    ink = crop_gray < 175
+    if not np.any(ink):
+        return crop_gray
+    col_has_ink = np.any(ink, axis=0)
+    cw = crop_gray.shape[1]
+    runs: List[Tuple[int, int]] = []
+    in_run = False
+    start = 0
+    for x, flag in enumerate(col_has_ink):
+        if flag and not in_run:
+            start = x
+            in_run = True
+        elif not flag and in_run:
+            runs.append((start, x))
+            in_run = False
+    if in_run:
+        runs.append((start, cw))
+    if len(runs) <= 1:
+        return crop_gray
+
+    # Group runs separated by < 40px into horizontal clusters
+    clusters: List[Tuple[int, int]] = [runs[0]]
+    for r0, r1 in runs[1:]:
+        if r0 - clusters[-1][1] < 40:
+            clusters[-1] = (clusters[-1][0], r1)
+        else:
+            clusters.append((r0, r1))
+    if len(clusters) <= 1:
+        return crop_gray
+
+    # Drop only narrow stray vertical border/speck clusters (< 14px wide)
+    real_clusters = [c for c in clusters if (c[1] - c[0]) >= 14]
+    if not real_clusters:
+        return crop_gray
+    x0 = max(0, real_clusters[0][0] - 4)
+    x1 = min(cw, real_clusters[-1][1] + 5)
+    return crop_gray[:, x0:x1]
+
+
+def _ocr_title_crop(crop_gray: np.ndarray) -> str:
+    """Upscale a grayscale title crop (2.5x with 16px white padding) and run the
+    active OCR engine on it.
+    """
+    if crop_gray is None or crop_gray.size == 0:
+        return ""
+    if crop_gray.shape[0] < 6 or crop_gray.shape[1] < 12:
+        return ""
+    if _detect_blank_or_dash(crop_gray) is not None:
+        return ""
+
+    crop_gray = _trim_isolated_border_specks(crop_gray)
+
+    # Trim excess blank horizontal/vertical margins around ink before upscaling
+    ink = crop_gray < 175
+    if not np.any(ink):
+        return ""
+    ys, xs = np.where(ink)
+    ch, cw = crop_gray.shape
+    y0 = max(0, int(ys.min()) - 4)
+    y1 = min(ch, int(ys.max()) + 5)
+    x0 = max(0, int(xs.min()) - 6)
+    x1 = min(cw, int(xs.max()) + 7)
+    tight = crop_gray[y0:y1, x0:x1]
+    if tight.shape[0] < 6 or tight.shape[1] < 12:
+        return ""
+
+    scale = 2.5
+    if tight.shape[1] * scale > 1800:
+        scale = max(1.0, 1800.0 / float(tight.shape[1]))
+    up = cv2.resize(tight, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    # Guarantee enough vertical height for text detectors (RapidOCR rounds to /32)
+    pad_y = max(16, (48 - up.shape[0]) // 2) if up.shape[0] < 48 else 16
+    padded = cv2.copyMakeBorder(
+        up, pad_y, pad_y, 16, 16, cv2.BORDER_CONSTANT, value=255
+    )
+
+    if HAS_RAPIDOCR:
+        reader = _get_rapid_reader()
+        # Primary: tight single-line patches through RapidOCR's recognizer so
+        # word spacing (e.g. "ONEMARK RECEPTION TABLE") stays crisp and intact.
+        line_patches = _split_ink_line_patches(tight, "title")
+        pieces = []
+        text_rec = getattr(reader, "text_rec", None)
+        for lp in line_patches:
+            if lp.shape[0] < 4 or lp.shape[1] < 4:
+                continue
+            lp_padded = _upscale_and_pad(lp, min_height=48, pad=16, pad_y=6)
+            lp_bgr = cv2.cvtColor(lp_padded, cv2.COLOR_GRAY2BGR)
+            try:
+                if callable(text_rec):
+                    rec_out, _ = text_rec([lp_bgr])
+                    if rec_out and rec_out[0] and str(rec_out[0][0]).strip():
+                        pieces.append(str(rec_out[0][0]).strip())
+                else:
+                    t_rec, _ = _rapid_rec_single(reader, lp)
+                    if t_rec:
+                        pieces.append(t_rec)
+            except Exception:
+                continue
+        if pieces:
+            return " ".join(pieces)
+
+        # Fallback: full det+rec on 2.5x upscaled crop with 16px white padding
+        bgr = cv2.cvtColor(padded, cv2.COLOR_GRAY2BGR)
+        try:
+            res, _ = reader(bgr)
+            txt, _ = _parse_rapid_det_output(res)
+            if txt:
+                return txt
+        except Exception:
+            pass
+        return ""
+
+    if HAS_EASYOCR:
+        reader = _get_easy_reader()
+        results = reader.readtext(padded)
+        if results:
+            items = []
+            for box, text, conf in results:
+                t = str(text).strip()
+                if t:
+                    ys = [p[1] for p in box]
+                    xs = [p[0] for p in box]
+                    items.append((float(np.mean(ys)), float(min(xs)), t, float(conf)))
+            if items:
+                items.sort(key=lambda it: (round(it[0] / 20.0), it[1]))
+                return " ".join(it[2] for it in items)
+        return ""
+
+    if HAS_TESSERACT:
+        data = pytesseract.image_to_data(
+            padded, config="--psm 6", output_type=pytesseract.Output.DICT
+        )
+        toks = [
+            t.strip()
+            for t, c in zip(data["text"], data["conf"])
+            if t.strip() and float(c) >= 0
+        ]
+        return " ".join(toks)
+
+    return ""
+
+
+def _extract_project_title_above_header(
+    warped_gray: np.ndarray,
+    warped_bin: np.ndarray,
+    header_y_top: int,
+    x_lines: List[int],
+    title_bands: List[Tuple[int, int]],
+) -> str:
+    """Extract and clean the project title banner from the warped strip above
+    `header_y_top`.
+    """
+    strip_bottom = max(0, int(header_y_top) - 4)
+    if strip_bottom < 14:
+        return ""
+
+    h_img, w_img = warped_gray.shape
+    x_lo = max(0, x_lines[0]) if x_lines else 0
+    x_hi = min(w_img, x_lines[-1]) if x_lines else w_img
+    table_w = max(1, x_hi - x_lo)
+
+    candidate_crops: List[np.ndarray] = []
+
+    # 1) Detected wide merged title band(s) from horizontal grid lines above header
+    for ty1, ty2 in reversed(title_bands):
+        if ty2 <= header_y_top + 2 and (ty2 - ty1) >= 18:
+            crop = _shave_cell_crop(warped_gray, x_lo, ty1, x_hi, ty2)
+            crop = _remove_grid_lines_from_strip(crop)
+            if crop.size > 0 and _detect_blank_or_dash(crop) is None:
+                candidate_crops.append(crop)
+
+    # 2) Widest rectangular bordered title box inside the top strip [0 : header_y_top - 4]
+    strip_bin = warped_bin[:strip_bottom, :]
+    if strip_bin.size > 0:
+        dil = cv2.dilate(
+            strip_bin, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)), iterations=1
+        )
+        cnts, _ = cv2.findContours(dil, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        box_cands: List[Tuple[int, int, int, int]] = []
+        for c in cnts:
+            bx, by, bw, bh = cv2.boundingRect(c)
+            if bw >= int(table_w * 0.30) and 22 <= bh <= strip_bottom:
+                box_cands.append((bx, by, bw, bh))
+        box_cands.sort(key=lambda b: b[2], reverse=True)
+        for bx, by, bw, bh in box_cands[:2]:
+            inset_x = min(6, max(4, bw // 40))
+            inset_y = min(6, max(4, bh // 10))
+            x1 = max(0, bx + inset_x)
+            y1 = max(0, by + inset_y)
+            x2 = min(w_img, bx + bw - inset_x)
+            y2 = min(strip_bottom, by + bh - inset_y)
+            if x2 - x1 > 12 and y2 - y1 > 10:
+                box_crop = _shave_cell_crop(warped_gray, x1, y1, x2, y2)
+                box_crop = _remove_grid_lines_from_strip(box_crop)
+                if box_crop.size > 0 and _detect_blank_or_dash(box_crop) is None:
+                    candidate_crops.append(box_crop)
+
+    # 3) Full top strip with horizontal & vertical box border lines removed
+    strip_gray = warped_gray[:strip_bottom, x_lo:x_hi]
+    strip_sub_bin = warped_bin[:strip_bottom, x_lo:x_hi]
+    if strip_gray.size > 0 and strip_gray.shape[0] >= 12 and strip_gray.shape[1] >= 24:
+        clean_strip = _remove_grid_lines_from_strip(strip_gray, strip_sub_bin)
+        if _detect_blank_or_dash(clean_strip) is None:
+            candidate_crops.append(clean_strip)
+
+    for crop in candidate_crops:
+        raw_txt = _ocr_title_crop(crop)
+        cleaned = _clean_project_title(raw_txt)
+        if cleaned:
+            return cleaned
+
+    return ""
+
+
 def _extract_table_parts(
     warped_gray: np.ndarray,
+    warped_bin: np.ndarray,
     x_lines: List[int],
     y_lines: List[int],
     v_lines: np.ndarray,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+) -> Tuple[List[Dict[str, Any]], str]:
     """Run the Grid-Cell OCR Pipeline on a segmented table."""
     num_cols = len(x_lines) - 1
     num_bands = len(y_lines) - 1
     if num_cols < 3 or num_bands < 2:
-        return ([], None)
+        return ([], "")
 
     # 1) Inspect top row bands (first 6 bands) to find header row and optional title
     header_band_idx: Optional[int] = None
@@ -1007,18 +1295,13 @@ def _extract_table_parts(
             break
 
     if header_band_idx is None:
-        return ([], None)
+        return ([], "")
 
-    # 2) Optional project_title from wide merged band above header row
-    project_title: Optional[str] = None
-    if title_bands:
-        ty1, ty2 = title_bands[-1]
-        t_txt, _ = _read_cells(
-            warped_gray, [(x_lines[0], ty1, x_lines[-1], ty2, "title")]
-        )[0]
-        t_clean = re.sub(r"\s+", " ", t_txt).strip()
-        if t_clean and len(t_clean) >= 3:
-            project_title = t_clean
+    # 2) Extract project_title from the warped region above header_y_top
+    header_y_top = y_lines[header_band_idx]
+    project_title = _extract_project_title_above_header(
+        warped_gray, warped_bin, header_y_top, x_lines, title_bands
+    )
 
     # 3) Identify candidate data bands after header_band_idx
     post_bands = [
@@ -1456,13 +1739,13 @@ def process_ocr_sheet(
     warped_gray, warped_bin, warped_ok = straighten_table(norm_gray, grid_bin)
 
     parts: List[Dict[str, Any]] = []
-    project_title: Optional[str] = None
+    project_title: str = ""
 
     if warped_ok:
         x_lines, y_lines, _, v_lines = detect_table_grid(warped_bin)
         if len(y_lines) >= 4 and len(x_lines) >= 4:
             parts, project_title = _extract_table_parts(
-                warped_gray, x_lines, y_lines, v_lines
+                warped_gray, warped_bin, x_lines, y_lines, v_lines
             )
 
     # Borderless / fallback path if no grid table was extracted
@@ -1475,11 +1758,17 @@ def process_ocr_sheet(
                 upscaled_gray, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC
             )
         words, engine = read_words(upscaled_gray)
-        for row in group_rows(words):
+        grouped = group_rows(words)
+        for row in grouped:
             p = parse_row(row)
             if p:
                 p["id"] = f"ocr-{len(parts) + 1}"
                 parts.append(p)
+            elif not parts and not project_title:
+                row_txt = " ".join(str(w.get("text", "")).strip() for w in row)
+                cand_title = _clean_project_title(row_txt)
+                if cand_title:
+                    project_title = cand_title
 
     # Encode preview thumbnail for side-by-side review modal
     ok, buf = cv2.imencode(
@@ -1507,7 +1796,7 @@ def process_ocr_sheet(
         "status": "ok",
         "engine": engine,
         "project_id": project_id,
-        "project_title": project_title,
+        "project_title": project_title or "",
         "parts": parts,
         "rows": parts,
         "flagged_cells": flagged,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, Check, X, ZoomIn, ZoomOut, RotateCcw, Plus } from 'lucide-react';
 
 export const DEFAULT_OCR_EXTRACTED_ROWS = [
@@ -128,8 +128,11 @@ export default function OcrReviewModal({
   // All React hooks must run unconditionally above any early return
   const [parts, setParts] = useState([]);
   const [zoomLevel, setZoomLevel] = useState(1);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const panStartRef = useRef({ clientX: 0, clientY: 0, startX: 0, startY: 0 });
   const [projectName, setProjectName] = useState(() =>
-    cleanProjectNameFromFile(fileName)
+    String(ocrData?.project_title || '').trim() || cleanProjectNameFromFile(fileName)
   );
 
   useEffect(() => {
@@ -141,8 +144,79 @@ export default function OcrReviewModal({
       : [];
     setParts(rawRows.map((row, idx) => normalizeIncomingOcrRow(row, idx)));
     setZoomLevel(1);
-    setProjectName(cleanProjectNameFromFile(fileName));
+    setPanOffset({ x: 0, y: 0 });
+    setIsPanning(false);
+    const detectedTitle = String(ocrData?.project_title || '').trim();
+    setProjectName(detectedTitle || cleanProjectNameFromFile(fileName));
   }, [isOpen, ocrData, initialRows, fileName]);
+
+  useEffect(() => {
+    if (!isPanning) return;
+    const handleMouseMove = (e) => {
+      const dx = e.clientX - panStartRef.current.clientX;
+      const dy = e.clientY - panStartRef.current.clientY;
+      setPanOffset({
+        x: panStartRef.current.startX + dx,
+        y: panStartRef.current.startY + dy,
+      });
+    };
+    const handleMouseUp = () => setIsPanning(false);
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isPanning]);
+
+  const handlePanMouseDown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    panStartRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startX: panOffset.x,
+      startY: panOffset.y,
+    };
+    setIsPanning(true);
+  };
+
+  const handlePanTouchStart = (e) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    panStartRef.current = {
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      startX: panOffset.x,
+      startY: panOffset.y,
+    };
+    setIsPanning(true);
+  };
+
+  const handlePanTouchMove = (e) => {
+    if (!isPanning || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - panStartRef.current.clientX;
+    const dy = touch.clientY - panStartRef.current.clientY;
+    setPanOffset({
+      x: panStartRef.current.startX + dx,
+      y: panStartRef.current.startY + dy,
+    });
+  };
+
+  const handlePreviewWheel = (e) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.2 : -0.2;
+    setZoomLevel((prev) => {
+      const next = Math.min(4.0, Math.max(0.5, Number((prev + delta).toFixed(2))));
+      return next;
+    });
+  };
+
+  const handleResetView = () => {
+    setZoomLevel(1);
+    setPanOffset({ x: 0, y: 0 });
+  };
 
   if (!isOpen) return null;
 
@@ -252,7 +326,7 @@ export default function OcrReviewModal({
                 Paper Cutlist Verification &amp; Review
               </h2>
               <p className="text-xs text-gray-400">
-                Verify scanned handwritten/printed entries. Values highlighted in yellow have &lt; 80% OCR confidence.
+                Values highlighted in yellow have &lt; 80% OCR confidence.
               </p>
             </div>
           </div>
@@ -271,7 +345,7 @@ export default function OcrReviewModal({
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
                 placeholder="OCR Cutlist"
-                className="w-44 bg-gray-950 text-gray-100 text-xs font-semibold px-2 py-1 rounded border border-gray-700 focus:outline-none focus:border-[#FACC15]"
+                className="w-56 sm:w-64 bg-gray-950 text-gray-100 text-xs font-semibold px-2.5 py-1 rounded border border-gray-700 focus:outline-none focus:border-[#FACC15]"
               />
             </div>
 
@@ -306,7 +380,7 @@ export default function OcrReviewModal({
                 <span className="font-mono">{Math.round(zoomLevel * 100)}%</span>
                 <button
                   type="button"
-                  onClick={() => setZoomLevel((prev) => Math.min(prev + 0.25, 3.0))}
+                  onClick={() => setZoomLevel((prev) => Math.min(prev + 0.25, 4.0))}
                   className="p-1 hover:text-[#FACC15] transition"
                   title="Zoom In"
                 >
@@ -314,22 +388,37 @@ export default function OcrReviewModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setZoomLevel(1)}
+                  onClick={handleResetView}
                   className="p-1 hover:text-[#FACC15] transition"
-                  title="Reset Zoom"
+                  title="Reset Zoom & Pan"
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto p-4 flex items-center justify-center">
+            <div
+              onMouseDown={imageUrl ? handlePanMouseDown : undefined}
+              onTouchStart={imageUrl ? handlePanTouchStart : undefined}
+              onTouchMove={imageUrl ? handlePanTouchMove : undefined}
+              onTouchEnd={() => setIsPanning(false)}
+              onWheel={imageUrl ? handlePreviewWheel : undefined}
+              className={`flex-1 overflow-hidden p-4 flex items-center justify-center select-none ${
+                imageUrl ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''
+              }`}
+            >
               {imageUrl ? (
                 <img
                   src={imageUrl}
                   alt="Scanned Cutlist"
-                  style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'top center' }}
-                  className="transition-transform duration-150 max-w-full shadow-md rounded border border-gray-700"
+                  draggable={false}
+                  style={{
+                    transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomLevel})`,
+                    transformOrigin: 'center center',
+                  }}
+                  className={`${
+                    isPanning ? '' : 'transition-transform duration-150'
+                  } max-w-full max-h-full shadow-md rounded border border-gray-700 pointer-events-none`}
                 />
               ) : (
                 <div className="text-center text-gray-500 text-sm">
@@ -497,10 +586,7 @@ export default function OcrReviewModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between px-6 py-4 bg-[#18181B] border-t border-gray-800">
-          <span className="text-xs text-gray-400 font-mono">
-            Commit Status: {parts.length > 0 ? `Ready to create OCR project (${parts.length} rows)` : 'Add at least 1 row to commit'}
-          </span>
+        <div className="flex items-center justify-end px-6 py-4 bg-[#18181B] border-t border-gray-800">
           <div className="flex items-center space-x-3">
             <button
               type="button"
