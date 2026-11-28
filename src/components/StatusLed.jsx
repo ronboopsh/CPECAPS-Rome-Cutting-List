@@ -7,7 +7,11 @@ import React, { useEffect, useState } from 'react'
  * Hover shows the failing checks with their RC-codes (see docs/DIAGNOSTICS.md).
  * Usage:  <StatusLed />   (e.g. inside Header.jsx next to the theme toggle)
  */
-const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:8000'
+const API_BASE_URL = (
+  import.meta.env?.VITE_API_BASE_URL ||
+  import.meta.env?.VITE_API_URL ||
+  'http://localhost:8000'
+).replace(/\/$/, '')
 const COLORS = { GREEN: '#4ade80', AMBER: '#facc15', RED: '#f87171' }
 
 export default function StatusLed({ intervalMs = 10000 }) {
