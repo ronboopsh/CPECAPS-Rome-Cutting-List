@@ -15,6 +15,8 @@ import {
   sortPartsForRipCuts,
 } from './utils/aggregator'
 import {
+  MEASUREMENT_UNITS,
+  normalizeUnitCode,
   formatDimensionByUnit,
   exportToExcelXml,
   exportToPDF,
@@ -127,31 +129,24 @@ export default function App() {
   // MODULE 1 HANDLERS: MULTI-PROJECT SELECTOR, CONSOLIDATE & RIP SORTER
   // ==========================================================================
   const handleToggleJob = (jobId) => {
-    // Clicking any project pill makes that project the active 3D viewport focus
-    setActiveProjectId(jobId)
+    const exists = selectedJobs.includes(jobId)
+    const nextJobs = exists
+      ? selectedJobs.filter((id) => id !== jobId)
+      : [...selectedJobs, jobId]
+    const finalJobs = nextJobs.length > 0 ? nextJobs : [jobId]
+    const nextActiveId = finalJobs.includes(jobId)
+      ? jobId
+      : finalJobs[finalJobs.length - 1]
 
-    setSelectedJobs((prev) => {
-      const exists = prev.includes(jobId)
-      const nextJobs = exists
-        ? prev.filter((id) => id !== jobId)
-        : [...prev, jobId]
-      const finalJobs = nextJobs.length > 0 ? nextJobs : [jobId]
+    setSelectedJobs(finalJobs)
+    setActiveProjectId(nextActiveId)
 
-      // Ensure activeProjectId stays synced with an active project
-      if (!finalJobs.includes(jobId)) {
-        setActiveProjectId(finalJobs[finalJobs.length - 1])
-      } else {
-        setActiveProjectId(jobId)
-      }
-
-      const rawParts = getRawSelectedParts(finalJobs, projects)
-      setParts(rawParts)
-      setIsConsolidated(false)
-      setIsRipSorted(false)
-      setAggregationStats(null)
-      triggerToast(`Active 3D Project: ${jobId} · Loaded ${rawParts.length} rows`)
-      return finalJobs
-    })
+    const rawParts = getRawSelectedParts(finalJobs, projects)
+    setParts(rawParts)
+    setIsConsolidated(false)
+    setIsRipSorted(false)
+    setAggregationStats(null)
+    triggerToast(`Active 3D Project: ${nextActiveId} · Loaded ${rawParts.length} rows`)
   }
 
   const handleCreateProject = (customLabel, initialParts = []) => {
@@ -335,6 +330,7 @@ export default function App() {
       presetType: 'kitchen',
       modelFile: is3dMesh ? file : null,
       modelUrl: objectUrl,
+      partsExtracted: false,
       parts: defaultFallbackParts,
     }
 
@@ -371,11 +367,48 @@ export default function App() {
 
     setUploadedFile(file.name)
     triggerToast(`Created & selected ${shortLabel} from "${file.name}"`)
+
+    // Snapshot 3D mesh bytes into an in-memory Blob URL so switching back to this
+    // project later never fails even if the original disk file is moved or removed.
+    if (is3dMesh && typeof file.arrayBuffer === 'function') {
+      file
+        .arrayBuffer()
+        .then((buf) => {
+          const memBlob = new Blob([buf], { type: file.type || 'text/plain' })
+          const memUrl = URL.createObjectURL(memBlob)
+          setProjects((prev) => {
+            const existing = prev[jobId]
+            if (!existing) return prev
+            return {
+              ...prev,
+              [jobId]: {
+                ...existing,
+                modelUrl: memUrl,
+              },
+            }
+          })
+          if (objectUrl) {
+            try {
+              URL.revokeObjectURL(objectUrl)
+            } catch {
+              // ignore revoke error
+            }
+          }
+        })
+        .catch(() => {
+          // keep original objectUrl fallback
+        })
+    }
   }
 
   const handleModelPartsExtracted = (extractedParts, _label = '') => {
     if (!Array.isArray(extractedParts) || extractedParts.length === 0) return
     const targetJobId = activeProjectId || selectedJobs[selectedJobs.length - 1] || 'Job #1'
+    if (projects[targetJobId]?.partsExtracted) {
+      // Switching back to an already-imported 3D project: deterministic meshUuid keys keep
+      // 3D selection & multi-project cutlist state synchronized without clobbering active rows.
+      return
+    }
     const tagged = extractedParts.map((p, idx) => {
       const cleanRole =
         p.panelRole && isAmbiguousCadName(p.part)
@@ -417,6 +450,7 @@ export default function App() {
         ...prev,
         [targetJobId]: {
           ...existingJob,
+          partsExtracted: true,
           parts: consolidatedParts,
         },
       }
@@ -700,12 +734,9 @@ export default function App() {
               selectedJobs={selectedJobs}
               activeProjectId={activeProjectId}
               onToggleJob={handleToggleJob}
-              onCreateProject={handleCreateProject}
               isConsolidated={isConsolidated}
-              isRipSorted={isRipSorted}
               aggregationStats={aggregationStats}
               onConsolidateJobs={handleConsolidateJobs}
-              onSortForRipCuts={handleSortForRipCuts}
             />
           </section>
 
@@ -723,16 +754,8 @@ export default function App() {
               unit={unit}
               onSetUnit={setUnit}
               selectedId={selectedId}
-              editingId={editingId}
-              editDraft={editDraft}
               formatDim={formatDim}
               onRowClick={handleRowClick}
-              onStartEditing={startEditing}
-              onChangeEditDraft={setEditDraft}
-              onSaveEdit={saveEdit}
-              onCancelEdit={cancelEdit}
-              onDeleteRow={deleteRow}
-              onAddPart={handleAddPart}
               onExportCsv={handleExportCsv}
               onExportPdf={handleExportPdf}
             />
@@ -757,7 +780,7 @@ export default function App() {
                 onClick={isDesignExpanded ? (e) => e.stopPropagation() : undefined}
                 className={
                   isDesignExpanded
-                    ? 'bg-white dark:bg-zinc-900 rounded-2xl border-2 border-[#FACC15] shadow-2xl w-full max-w-4xl h-[82vh] max-h-[680px] p-6 flex flex-col relative transition-colors'
+                    ? 'bg-white dark:bg-zinc-900 rounded-2xl border-2 border-[#FACC15] shadow-2xl w-full max-w-5xl h-[86vh] max-h-[760px] p-6 flex flex-col relative transition-colors'
                     : 'bg-white dark:bg-zinc-900 rounded-2xl border border-gray-200 dark:border-zinc-800 shadow-sm p-3.5 flex flex-col h-full relative transition-colors'
                 }
               >
@@ -773,6 +796,32 @@ export default function App() {
                     </h2>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {isDesignExpanded && (
+                      <div className="inline-flex items-center gap-1.5 mr-0.5">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                          Unit
+                        </span>
+                        <select
+                          aria-label="3D Preview measurement unit"
+                          value={normalizeUnitCode(unit)}
+                          onChange={(e) => {
+                            setUnit(e.target.value)
+                            e.target.blur()
+                          }}
+                          className="px-2 py-0.5 text-[11.5px] font-mono font-extrabold text-zinc-900 dark:text-[#FACC15] bg-zinc-100 dark:bg-zinc-800 hover:bg-[#FACC15]/40 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-700 focus:border-[#EAB308] rounded-md focus:outline-none cursor-pointer transition-colors"
+                        >
+                          {MEASUREMENT_UNITS.map((u) => (
+                            <option
+                              key={u.value}
+                              value={u.value}
+                              className="bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                            >
+                              {u.value}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     {selectedPartObj ? (
                       <span className="text-[10.5px] font-mono font-extrabold text-zinc-950 bg-[#FACC15] border border-[#EAB308] px-2 py-0.5 rounded-md truncate max-w-[165px]">
                         {selectedPartObj.num} {selectedPartObj.part}
@@ -813,9 +862,10 @@ export default function App() {
                     isExpanded={isDesignExpanded}
                     onToggleExplode={(nextState) => {
                       setIsExploded(nextState)
+                      const code = normalizeUnitCode(unit)
                       triggerToast(
                         nextState
-                          ? 'Exploded 3D cabinet assembly (120 mm displacement)'
+                          ? `Exploded 3D cabinet assembly (${formatDim(120)} ${code} displacement)`
                           : 'Restored assembled 3D cabinet view'
                       )
                     }}
@@ -835,6 +885,7 @@ export default function App() {
                       triggerToast('Reset 3D camera to standard isometric perspective')
                     }}
                     onExpandViewer={() => setIsDesignExpanded((prev) => !prev)}
+                    onTriggerToast={triggerToast}
                     onModelPartsExtracted={handleModelPartsExtracted}
                     onSelectPart={handle3dSelectPart}
                   />

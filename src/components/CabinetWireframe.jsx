@@ -27,61 +27,64 @@ const EXPLODE_TRANSITION_MS = 400
 
 // 1. Job #1 Preset: Base Kitchen Cabinet (750mm W x 500mm H x 500mm D)
 const KITCHEN_CABINET_PANELS = [
-  { key: 'k-left-side', partName: 'Left Side Panel', category: 'side', dims: [18, 500, 500], pos: [-366, 0, 0], displayDims: '750 × 500 × 18 mm' },
-  { key: 'k-right-side', partName: 'Right Side Panel', category: 'side', dims: [18, 500, 500], pos: [366, 0, 0], displayDims: '750 × 500 × 18 mm' },
-  { key: 'k-top-panel', partName: 'Top Panel', category: 'top', dims: [750, 18, 500], pos: [0, 241, 0], displayDims: '600 × 500 × 18 mm' },
-  { key: 'k-bottom-deck', partName: 'Bottom Panel', category: 'bottom', dims: [714, 18, 480], pos: [0, -181, 0], displayDims: '564 × 480 × 18 mm' },
-  { key: 'k-mid-shelf', partName: 'Shelf #1', category: 'shelf', dims: [714, 18, 460], pos: [0, 25, -10], displayDims: '564 × 460 × 18 mm' },
-  { key: 'k-top-stretcher-f', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 214, 190], displayDims: '564 × 100 × 18 mm' },
-  { key: 'k-top-stretcher-b', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 214, -190], displayDims: '564 × 100 × 18 mm' },
-  { key: 'k-door-left', partName: 'Front Face / Door', category: 'door', dims: [354, 410, 18], pos: [-180, 24, 252], displayDims: '746 × 296 × 18 mm' },
-  { key: 'k-door-right', partName: 'Front Face / Door', category: 'door', dims: [354, 410, 18], pos: [180, 24, 252], displayDims: '746 × 296 × 18 mm' },
+  { key: 'k-left-side', partName: 'Left Side Panel', category: 'side', dims: [18, 500, 500], pos: [-366, 0, 0], dimsMm: [750, 500, 18], displayDims: '750 × 500 × 18 mm' },
+  { key: 'k-right-side', partName: 'Right Side Panel', category: 'side', dims: [18, 500, 500], pos: [366, 0, 0], dimsMm: [750, 500, 18], displayDims: '750 × 500 × 18 mm' },
+  { key: 'k-top-panel', partName: 'Top Panel', category: 'top', dims: [750, 18, 500], pos: [0, 241, 0], dimsMm: [600, 500, 18], displayDims: '600 × 500 × 18 mm' },
+  { key: 'k-bottom-deck', partName: 'Bottom Panel', category: 'bottom', dims: [714, 18, 480], pos: [0, -181, 0], dimsMm: [564, 480, 18], displayDims: '564 × 480 × 18 mm' },
+  { key: 'k-mid-shelf', partName: 'Shelf #1', category: 'shelf', dims: [714, 18, 460], pos: [0, 25, -10], dimsMm: [564, 460, 18], displayDims: '564 × 460 × 18 mm' },
+  { key: 'k-top-stretcher-f', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 214, 190], dimsMm: [564, 100, 18], displayDims: '564 × 100 × 18 mm' },
+  { key: 'k-top-stretcher-b', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 214, -190], dimsMm: [564, 100, 18], displayDims: '564 × 100 × 18 mm' },
+  { key: 'k-door-left', partName: 'Front Face / Door', category: 'door', dims: [354, 410, 18], pos: [-180, 24, 252], dimsMm: [746, 296, 18], displayDims: '746 × 296 × 18 mm' },
+  { key: 'k-door-right', partName: 'Front Face / Door', category: 'door', dims: [354, 410, 18], pos: [180, 24, 252], dimsMm: [746, 296, 18], displayDims: '746 × 296 × 18 mm' },
 ]
 
 // 2. Job #2 Preset: Tall Wardrobe Carcass (900mm W x 2100mm H x 600mm D)
 const WARDROBE_CABINET_PANELS = [
-  { key: 'w-left-gable', partName: 'Left Side Panel', category: 'side', dims: [18, 2100, 600], pos: [-441, 0, 0], displayDims: '2100 × 600 × 18 mm' },
-  { key: 'w-right-gable', partName: 'Right Side Panel', category: 'side', dims: [18, 2100, 600], pos: [441, 0, 0], displayDims: '2100 × 600 × 18 mm' },
-  { key: 'w-center-divider', partName: 'Center Gable / Divider', category: 'divider', dims: [18, 1512, 560], pos: [0, -185, -10], displayDims: '1512 × 560 × 18 mm' },
-  { key: 'w-top-cap', partName: 'Top Panel', category: 'top', dims: [900, 18, 600], pos: [0, 1041, 0], displayDims: '900 × 600 × 18 mm' },
-  { key: 'w-bottom-deck', partName: 'Bottom Panel', category: 'bottom', dims: [864, 18, 580], pos: [0, -950, 0], displayDims: '864 × 580 × 18 mm' },
-  { key: 'w-upper-shelf', partName: 'Upper Fixed Shelf', category: 'shelf', dims: [864, 18, 560], pos: [0, 580, -10], displayDims: '864 × 560 × 18 mm' },
-  { key: 'w-mid-shelf-1', partName: 'Right-Bay Cubby Shelf', category: 'shelf', dims: [423, 18, 560], pos: [215, 120, -10], displayDims: '423 × 560 × 18 mm' },
-  { key: 'w-mid-shelf-2', partName: 'Right-Bay Cubby Shelf', category: 'shelf', dims: [423, 18, 560], pos: [215, -350, -10], displayDims: '423 × 560 × 18 mm' },
-  { key: 'w-valance-rail', partName: 'Valance Rail', category: 'rail', dims: [864, 100, 18], pos: [0, -1000, 282], displayDims: '864 × 100 × 18 mm' },
+  { key: 'w-left-gable', partName: 'Left Side Panel', category: 'side', dims: [18, 2100, 600], pos: [-441, 0, 0], dimsMm: [2100, 600, 18], displayDims: '2100 × 600 × 18 mm' },
+  { key: 'w-right-gable', partName: 'Right Side Panel', category: 'side', dims: [18, 2100, 600], pos: [441, 0, 0], dimsMm: [2100, 600, 18], displayDims: '2100 × 600 × 18 mm' },
+  { key: 'w-center-divider', partName: 'Center Gable / Divider', category: 'divider', dims: [18, 1512, 560], pos: [0, -185, -10], dimsMm: [1512, 560, 18], displayDims: '1512 × 560 × 18 mm' },
+  { key: 'w-top-cap', partName: 'Top Panel', category: 'top', dims: [900, 18, 600], pos: [0, 1041, 0], dimsMm: [900, 600, 18], displayDims: '900 × 600 × 18 mm' },
+  { key: 'w-bottom-deck', partName: 'Bottom Panel', category: 'bottom', dims: [864, 18, 580], pos: [0, -950, 0], dimsMm: [864, 580, 18], displayDims: '864 × 580 × 18 mm' },
+  { key: 'w-upper-shelf', partName: 'Upper Fixed Shelf', category: 'shelf', dims: [864, 18, 560], pos: [0, 580, -10], dimsMm: [864, 560, 18], displayDims: '864 × 560 × 18 mm' },
+  { key: 'w-mid-shelf-1', partName: 'Right-Bay Cubby Shelf', category: 'shelf', dims: [423, 18, 560], pos: [215, 120, -10], dimsMm: [423, 560, 18], displayDims: '423 × 560 × 18 mm' },
+  { key: 'w-mid-shelf-2', partName: 'Right-Bay Cubby Shelf', category: 'shelf', dims: [423, 18, 560], pos: [215, -350, -10], dimsMm: [423, 560, 18], displayDims: '423 × 560 × 18 mm' },
+  { key: 'w-valance-rail', partName: 'Valance Rail', category: 'rail', dims: [864, 100, 18], pos: [0, -1000, 282], dimsMm: [864, 100, 18], displayDims: '864 × 100 × 18 mm' },
 ]
 
 // 3. Job #3 Preset: 3-Tier Workshop Drawer Bank Carcass (750mm W x 750mm H x 500mm D)
 const DRAWER_BANK_PANELS = [
-  { key: 'd-left-side', partName: 'Left Side Panel', category: 'side', dims: [18, 750, 500], pos: [-366, 0, 0], displayDims: '750 × 500 × 18 mm' },
-  { key: 'd-right-side', partName: 'Right Side Panel', category: 'side', dims: [18, 750, 500], pos: [366, 0, 0], displayDims: '750 × 500 × 18 mm' },
-  { key: 'd-top-stretcher-f', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 366, 195], displayDims: '564 × 100 × 18 mm' },
-  { key: 'd-top-stretcher-b', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 366, -195], displayDims: '564 × 100 × 18 mm' },
-  { key: 'd-bottom-stretcher', partName: 'Bottom Panel', category: 'bottom', dims: [714, 18, 480], pos: [0, -330, 0], displayDims: '564 × 480 × 18 mm' },
-  { key: 'd-front-top', partName: 'Front Face / Door', category: 'door', dims: [738, 210, 18], pos: [0, 235, 255], displayDims: '746 × 296 × 18 mm' },
-  { key: 'd-box-top-l', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [-330, 235, 15], displayDims: '450 × 160 × 18 mm' },
-  { key: 'd-box-top-r', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [330, 235, 15], displayDims: '450 × 160 × 18 mm' },
-  { key: 'd-front-mid', partName: 'Front Face / Door', category: 'door', dims: [738, 210, 18], pos: [0, 10, 255], displayDims: '746 × 296 × 18 mm' },
-  { key: 'd-box-mid-l', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [-330, 10, 15], displayDims: '450 × 160 × 18 mm' },
-  { key: 'd-box-mid-r', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [330, 10, 15], displayDims: '450 × 160 × 18 mm' },
-  { key: 'd-front-bot', partName: 'Front Face / Door', category: 'door', dims: [738, 210, 18], pos: [0, -215, 255], displayDims: '746 × 296 × 18 mm' },
-  { key: 'd-box-bot-l', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [-330, -215, 15], displayDims: '450 × 160 × 18 mm' },
-  { key: 'd-box-bot-r', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [330, -215, 15], displayDims: '450 × 160 × 18 mm' },
+  { key: 'd-left-side', partName: 'Left Side Panel', category: 'side', dims: [18, 750, 500], pos: [-366, 0, 0], dimsMm: [750, 500, 18], displayDims: '750 × 500 × 18 mm' },
+  { key: 'd-right-side', partName: 'Right Side Panel', category: 'side', dims: [18, 750, 500], pos: [366, 0, 0], dimsMm: [750, 500, 18], displayDims: '750 × 500 × 18 mm' },
+  { key: 'd-top-stretcher-f', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 366, 195], dimsMm: [564, 100, 18], displayDims: '564 × 100 × 18 mm' },
+  { key: 'd-top-stretcher-b', partName: 'Top Stretcher', category: 'stretcher', dims: [714, 18, 100], pos: [0, 366, -195], dimsMm: [564, 100, 18], displayDims: '564 × 100 × 18 mm' },
+  { key: 'd-bottom-stretcher', partName: 'Bottom Panel', category: 'bottom', dims: [714, 18, 480], pos: [0, -330, 0], dimsMm: [564, 480, 18], displayDims: '564 × 480 × 18 mm' },
+  { key: 'd-front-top', partName: 'Front Face / Door', category: 'door', dims: [738, 210, 18], pos: [0, 235, 255], dimsMm: [746, 296, 18], displayDims: '746 × 296 × 18 mm' },
+  { key: 'd-box-top-l', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [-330, 235, 15], dimsMm: [450, 160, 18], displayDims: '450 × 160 × 18 mm' },
+  { key: 'd-box-top-r', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [330, 235, 15], dimsMm: [450, 160, 18], displayDims: '450 × 160 × 18 mm' },
+  { key: 'd-front-mid', partName: 'Front Face / Door', category: 'door', dims: [738, 210, 18], pos: [0, 10, 255], dimsMm: [746, 296, 18], displayDims: '746 × 296 × 18 mm' },
+  { key: 'd-box-mid-l', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [-330, 10, 15], dimsMm: [450, 160, 18], displayDims: '450 × 160 × 18 mm' },
+  { key: 'd-box-mid-r', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [330, 10, 15], dimsMm: [450, 160, 18], displayDims: '450 × 160 × 18 mm' },
+  { key: 'd-front-bot', partName: 'Front Face / Door', category: 'door', dims: [738, 210, 18], pos: [0, -215, 255], dimsMm: [746, 296, 18], displayDims: '746 × 296 × 18 mm' },
+  { key: 'd-box-bot-l', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [-330, -215, 15], dimsMm: [450, 160, 18], displayDims: '450 × 160 × 18 mm' },
+  { key: 'd-box-bot-r', partName: 'Drawer Box Side', category: 'drawer_side', dims: [18, 160, 450], pos: [330, -215, 15], dimsMm: [450, 160, 18], displayDims: '450 × 160 × 18 mm' },
 ]
 
 const PRESET_CONFIGS = {
   kitchen: {
     panels: KITCHEN_CABINET_PANELS,
+    title: 'Job #1: Base Kitchen Cabinet',
     label: 'Job #1: Base Kitchen Cabinet (750 × 500 × 500 mm)',
     bounds: { w: 750, d: 500, h: 500 },
   },
   wardrobe: {
     panels: WARDROBE_CABINET_PANELS,
+    title: 'Job #2: Tall Wardrobe Carcass',
     label: 'Job #2: Tall Wardrobe Carcass (900 × 600 × 2100 mm)',
     bounds: { w: 900, d: 600, h: 2100 },
   },
   drawer_bank: {
     panels: DRAWER_BANK_PANELS,
+    title: 'Job #3: 3-Tier Drawer Bank',
     label: 'Job #3: 3-Tier Drawer Bank (750 × 500 × 750 mm)',
     bounds: { w: 750, d: 500, h: 750 },
   },
@@ -291,6 +294,240 @@ function doesMeshMatchSelectedPart(
   return false
 }
 
+/**
+ * Snaps a Three.js raycast hit point to the nearest 3D mesh vertex/bounding-box corner
+ * (within 14 px) or edge midpoint (within 10 px) in screen space for SketchUp-style Tape Measure precision.
+ */
+function getSnappedHitPoint(hit, camera, rect) {
+  if (!hit || !hit.object || !camera || !rect?.width || !rect?.height) {
+    return { point: hit?.point?.clone() || new THREE.Vector3(), snapType: 'surface' }
+  }
+
+  const mesh = hit.object
+  mesh.updateWorldMatrix(true, false)
+  const worldMat = mesh.matrixWorld
+
+  const projectToScreen = (worldPt) => {
+    const p = worldPt.clone().project(camera)
+    if (p.z > 1) return null
+    return {
+      x: (p.x + 1) * 0.5 * rect.width,
+      y: (1 - p.y) * 0.5 * rect.height,
+    }
+  }
+
+  const hitScreen = projectToScreen(hit.point)
+  if (!hitScreen) {
+    return { point: hit.point.clone(), snapType: 'surface' }
+  }
+
+  const vertexCandidates = []
+  const midpointCandidates = []
+  const posAttr = mesh.geometry?.attributes?.position
+
+  if (hit.face && posAttr) {
+    const vA = new THREE.Vector3().fromBufferAttribute(posAttr, hit.face.a).applyMatrix4(worldMat)
+    const vB = new THREE.Vector3().fromBufferAttribute(posAttr, hit.face.b).applyMatrix4(worldMat)
+    const vC = new THREE.Vector3().fromBufferAttribute(posAttr, hit.face.c).applyMatrix4(worldMat)
+    vertexCandidates.push(vA, vB, vC)
+    midpointCandidates.push(
+      vA.clone().add(vB).multiplyScalar(0.5),
+      vB.clone().add(vC).multiplyScalar(0.5),
+      vC.clone().add(vA).multiplyScalar(0.5)
+    )
+  }
+
+  if (mesh.geometry) {
+    if (!mesh.geometry.boundingBox) {
+      mesh.geometry.computeBoundingBox()
+    }
+    const bb = mesh.geometry.boundingBox
+    if (bb) {
+      const xs = [bb.min.x, bb.max.x]
+      const ys = [bb.min.y, bb.max.y]
+      const zs = [bb.min.z, bb.max.z]
+      for (let xi = 0; xi < 2; xi++) {
+        for (let yi = 0; yi < 2; yi++) {
+          for (let zi = 0; zi < 2; zi++) {
+            vertexCandidates.push(
+              new THREE.Vector3(xs[xi], ys[yi], zs[zi]).applyMatrix4(worldMat)
+            )
+          }
+        }
+      }
+    }
+  }
+
+  let bestVertex = null
+  let bestVertexDist = 14
+  for (let i = 0; i < vertexCandidates.length; i++) {
+    const pt = vertexCandidates[i]
+    const sc = projectToScreen(pt)
+    if (!sc) continue
+    const d = Math.hypot(sc.x - hitScreen.x, sc.y - hitScreen.y)
+    if (d <= bestVertexDist) {
+      bestVertexDist = d
+      bestVertex = pt
+    }
+  }
+  if (bestVertex) {
+    return { point: bestVertex, snapType: 'vertex' }
+  }
+
+  let bestMid = null
+  let bestMidDist = 10
+  for (let i = 0; i < midpointCandidates.length; i++) {
+    const pt = midpointCandidates[i]
+    const sc = projectToScreen(pt)
+    if (!sc) continue
+    const d = Math.hypot(sc.x - hitScreen.x, sc.y - hitScreen.y)
+    if (d <= bestMidDist) {
+      bestMidDist = d
+      bestMid = pt
+    }
+  }
+  if (bestMid) {
+    return { point: bestMid, snapType: 'midpoint' }
+  }
+
+  return { point: hit.point.clone(), snapType: 'surface' }
+}
+
+/**
+ * Classifies whether a 3D Tape Measure segment is axis-aligned (SketchUp Red/Blue/Green)
+ * or an arbitrary diagonal (Rome Industrial Yellow).
+ */
+function getMeasurementAxisStyle(p1, p2) {
+  if (!p1 || !p2) return { color: '#FACC15', axisLabel: '3D' }
+  const dx = Math.abs(p2.x - p1.x)
+  const dy = Math.abs(p2.y - p1.y)
+  const dz = Math.abs(p2.z - p1.z)
+  const dist = p1.distanceTo(p2)
+  if (dist < 1e-4) return { color: '#FACC15', axisLabel: '3D' }
+  if (dy / dist < 0.03 && dz / dist < 0.03) return { color: '#EF4444', axisLabel: 'X' }
+  if (dx / dist < 0.03 && dz / dist < 0.03) return { color: '#3B82F6', axisLabel: 'Y' }
+  if (dx / dist < 0.03 && dy / dist < 0.03) return { color: '#22C55E', axisLabel: 'Z' }
+  return { color: '#FACC15', axisLabel: '3D' }
+}
+
+function SelectToolIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+      <path
+        d="M6.5 3.5L17.5 13.5L12.6 14.3L15.1 19.7L12.6 20.8L10.1 15.4L6.5 18.8V3.5Z"
+        fill="#1E3A5F"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function TapeMeasureToolIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+      <path
+        d="M9.2 15.4L5.5 19.1L4.2 17.8"
+        stroke="#1E3A5F"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <rect
+        x="7.2"
+        y="5.2"
+        width="11.2"
+        height="11.2"
+        rx="3.2"
+        transform="rotate(-22 12.8 10.8)"
+        fill="#E0F2FE"
+        stroke="#1E3A5F"
+        strokeWidth="1.6"
+      />
+      <circle cx="13.2" cy="10.6" r="2.7" fill="#EA3C12" />
+    </svg>
+  )
+}
+
+function PanToolIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+      <path d="M4.5 6.5H19.5" stroke="#EA3C12" strokeWidth="1.8" strokeLinecap="round" />
+      <path
+        d="M6.8 4.4L4.2 6.5L6.8 8.6"
+        stroke="#EA3C12"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M17.2 4.4L19.8 6.5L17.2 8.6"
+        stroke="#EA3C12"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9.5 13.8V9.2C9.5 8.5 10.7 8.5 10.7 9.2V13.2M10.7 13.2V8.4C10.7 7.7 12.1 7.7 12.1 8.4V13.2M12.1 13.2V8.9C12.1 8.2 13.5 8.2 13.5 8.9V13.4M13.5 13.4V10.1C13.5 9.4 14.8 9.4 14.8 10.1V15.5C14.8 18.1 13.2 19.8 10.9 19.8C8.8 19.8 7.6 18.5 6.7 16.4L5.8 14.4C5.4 13.7 6.3 13 7 13.5L9.5 15.2"
+        fill="#E0F2FE"
+        stroke="#1E3A5F"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function ZoomExtentsToolIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2" fill="#E0F2FE" stroke="#1E3A5F" strokeWidth="1.6" />
+      <line x1="8.9" y1="15.1" x2="5.4" y2="18.6" stroke="#1E3A5F" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M4.5 8.5L4.5 4.5H8.5M4.5 4.5L8.2 8.2" stroke="#EA3C12" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M15.5 4.5H19.5V8.5M19.5 4.5L15.8 8.2" stroke="#EA3C12" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M19.5 15.5V19.5H15.5M19.5 19.5L15.8 15.8" stroke="#EA3C12" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+const FULLSCREEN_WAREHOUSE_TOOLS = [
+  {
+    id: 'select',
+    label: 'Select',
+    shortcut: 'Space',
+    tooltip: 'Select (Space): Click on an object to select.',
+    hint: 'Click: Select · Drag: Orbit · Right-drag: Pan · Scroll: Zoom',
+    Icon: SelectToolIcon,
+  },
+  {
+    id: 'measure',
+    label: 'Tape Measure',
+    shortcut: 'T',
+    tooltip: 'Tape Measure (T): Click two points to measure the distance between them.',
+    hint: 'Click two points to measure · Right-drag: Orbit · Esc: Clear',
+    Icon: TapeMeasureToolIcon,
+  },
+  {
+    id: 'pan',
+    label: 'Pan',
+    shortcut: 'H',
+    tooltip: 'Pan (H): Click and drag to move left, right, up, or down.',
+    hint: 'Drag to pan view · Right-drag: Orbit · Scroll: Zoom',
+    Icon: PanToolIcon,
+  },
+  {
+    id: 'zoomExtents',
+    label: 'Zoom Extents',
+    shortcut: 'Ctrl+Shift+E',
+    tooltip: 'Zoom Extents (Ctrl+Shift+E): Click the icon to make the whole model visible.',
+    hint: '',
+    isAction: true,
+    Icon: ZoomExtentsToolIcon,
+  },
+]
+
 export default function CabinetWireframe({
   unit = 'mm',
   zoom = 1,
@@ -311,6 +548,7 @@ export default function CabinetWireframe({
   onFocusCamera = null,
   onResetCamera = null,
   onExpandViewer = null,
+  onTriggerToast = null,
   isExpanded = false,
 }) {
   const containerRef = useRef(null)
@@ -339,8 +577,43 @@ export default function CabinetWireframe({
   const explodeAnimFrameRef = useRef(null)
 
   const [hoveredPanel, setHoveredPanel] = useState(null)
-  const [modelStatus, setModelStatus] = useState(PRESET_CONFIGS.kitchen.label)
+  const [modelStatusInfo, setModelStatusInfo] = useState({
+    kind: 'preset',
+    title: PRESET_CONFIGS.kitchen.title,
+    bounds: PRESET_CONFIGS.kitchen.bounds,
+  })
   const [modelBoundsSummary, setModelBoundsSummary] = useState(PRESET_CONFIGS.kitchen.bounds)
+
+  // SketchUp 3D Warehouse Fullscreen Toolbar & 3D Tape Measure state
+  const [activeTool, setActiveTool] = useState('select')
+  const [hoveredToolId, setHoveredToolId] = useState(null)
+  const [measurementInfo, setMeasurementInfo] = useState(null)
+
+  const activeToolRef = useRef('select')
+  activeToolRef.current = activeTool
+  const isExpandedRef = useRef(isExpanded)
+  isExpandedRef.current = isExpanded
+  const unitRef = useRef(unit)
+  unitRef.current = unit
+  const onTriggerToastRef = useRef(onTriggerToast)
+  onTriggerToastRef.current = onTriggerToast
+
+  const measureStateRef = useRef({
+    start: null,
+    end: null,
+    hover: null,
+    startSnap: null,
+    endSnap: null,
+    hoverSnap: null,
+    locked: false,
+  })
+  const measureHaloLineRef = useRef(null)
+  const measureLineRef = useRef(null)
+  const measureStartMarkRef = useRef(null)
+  const measureEndMarkRef = useRef(null)
+  const measureHoverMarkRef = useRef(null)
+  const measurePillRef = useRef(null)
+  const measurePillTextRef = useRef(null)
 
   const partsRef = useRef(parts)
   partsRef.current = parts
@@ -355,10 +628,42 @@ export default function CabinetWireframe({
   const onModelPartsExtractedRef = useRef(onModelPartsExtracted)
   onModelPartsExtractedRef.current = onModelPartsExtracted
 
-  const fmt = (mm) => {
-    const code = normalizeUnitCode(unit)
-    return `${formatDimensionByUnit(mm, code)} ${code}`
+  const clearMeasurement = () => {
+    measureStateRef.current = {
+      start: null,
+      end: null,
+      hover: null,
+      startSnap: null,
+      endSnap: null,
+      hoverSnap: null,
+      locked: false,
+    }
+    setMeasurementInfo(null)
   }
+
+  const activeUnit = normalizeUnitCode(unit)
+
+  const fmt = (mm) => `${formatDimensionByUnit(mm, activeUnit)} ${activeUnit}`
+
+  const formatPanelDims = (dimsMm, subPanelsMm = null, fallbackStr = '') => {
+    if (Array.isArray(subPanelsMm) && subPanelsMm.length > 1) {
+      return `${subPanelsMm
+        .map(
+          (s) =>
+            `${formatDimensionByUnit(s[0], activeUnit)} × ${formatDimensionByUnit(s[1], activeUnit)} × ${formatDimensionByUnit(s[2], activeUnit)}`
+        )
+        .join(' + ')} ${activeUnit}`
+    }
+    if (Array.isArray(dimsMm) && dimsMm.length === 3) {
+      return `${fmt(dimsMm[0])} × ${fmt(dimsMm[1])} × ${fmt(dimsMm[2])}`
+    }
+    return fallbackStr
+  }
+
+  const modelStatus =
+    modelStatusInfo.kind === 'preset'
+      ? `${modelStatusInfo.title} (${formatDimensionByUnit(modelStatusInfo.bounds.w, activeUnit)} × ${formatDimensionByUnit(modelStatusInfo.bounds.d, activeUnit)} × ${formatDimensionByUnit(modelStatusInfo.bounds.h, activeUnit)} ${activeUnit})`
+      : modelStatusInfo.text
 
   // Interpolate mesh positions along their orthogonal outward explosion vectors
   const updateExplodedPositions = (progressVal, explodeDistance = EXPLODE_MAX_DISTANCE_MM) => {
@@ -679,6 +984,66 @@ export default function CabinetWireframe({
     }
   }
 
+  // Smoothly fit the entire 3D model inside the viewport using bounding-sphere min-FOV math
+  const handleZoomExtents = () => {
+    const camera = cameraRef.current
+    const controls = controlsRef.current
+    const group = cabinetGroupRef.current
+    if (!camera || !controls || !group) return
+
+    const fullBox = new THREE.Box3().setFromObject(group)
+    if (fullBox.isEmpty()) return
+
+    cancelCameraAnimation()
+
+    const sphere = fullBox.getBoundingSphere(new THREE.Sphere())
+    const vFov = camera.fov * (Math.PI / 180)
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(camera.aspect || 1, 0.2))
+    const minFov = Math.min(vFov, hFov)
+    const distance = Math.max((sphere.radius / Math.sin(minFov / 2)) * 1.15, 100)
+
+    const direction = camera.position.clone().sub(controls.target).normalize()
+    if (direction.lengthSq() < 0.0001) {
+      direction.set(1.15, 0.85, 1.25).normalize()
+    }
+
+    const startPos = camera.position.clone()
+    const endTarget = sphere.center.clone()
+    const endPos = endTarget.clone().add(direction.multiplyScalar(distance))
+    const startTarget = controls.target.clone()
+
+    const maxDim = Math.max(sphere.radius * 2, 1)
+    camera.near = Math.max(0.001, maxDim / 500)
+    camera.far = Math.max(20000, maxDim * 50)
+    camera.updateProjectionMatrix()
+    controls.minDistance = Math.min(controls.minDistance || maxDim * 0.1, maxDim * 0.1)
+    controls.maxDistance = Math.max(controls.maxDistance || maxDim * 12, maxDim * 12)
+
+    const durationMs = 280
+    const startTime = performance.now()
+
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, (now - startTime) / durationMs))
+      const eased = 1 - Math.pow(1 - t, 3)
+
+      camera.position.lerpVectors(startPos, endPos, eased)
+      controls.target.lerpVectors(startTarget, endTarget, eased)
+      controls.update()
+
+      if (t < 1) {
+        cameraAnimFrameRef.current = requestAnimationFrame(step)
+      } else {
+        camera.position.copy(endPos)
+        controls.target.copy(endTarget)
+        controls.update()
+        cameraAnimFrameRef.current = null
+      }
+    }
+
+    cameraAnimFrameRef.current = requestAnimationFrame(step)
+    onTriggerToastRef.current?.('Zoom Extents: Framed entire 3D model')
+  }
+
   // Build procedural 3D wireframe preset ('kitchen', 'wardrobe', or 'drawer_bank')
   const buildProceduralPreset = (type = 'kitchen') => {
     const group = cabinetGroupRef.current
@@ -711,6 +1076,7 @@ export default function CabinetWireframe({
         category: panel.category,
         panelIndex: idx,
         partIndex: idx,
+        dimsMm: panel.dimsMm,
         displayDims: panel.displayDims,
         basePosition: mesh.position.clone(),
       }
@@ -740,7 +1106,11 @@ export default function CabinetWireframe({
     const box = new THREE.Box3().setFromObject(group)
     fitCameraAndGridToBox(box, true)
     applyVisualStyles()
-    setModelStatus(preset.label)
+    setModelStatusInfo({
+      kind: 'preset',
+      title: preset.title,
+      bounds: preset.bounds,
+    })
     setModelBoundsSummary(preset.bounds)
   }
 
@@ -810,17 +1180,25 @@ export default function CabinetWireframe({
       )
 
       const generatedPartId = `cad-${timestamp}-${meshIdx}`
+      const deterministicMeshId = `${label}::panel-${meshIdx}`
       const subPanels =
         Array.isArray(rec.subPanels) && rec.subPanels.length > 1
           ? rec.subPanels
           : null
+      const subPanelsMm = subPanels
+        ? subPanels.map((s) => [
+            Math.max(2, Math.round(s.l)),
+            Math.max(2, Math.round(s.w)),
+            Math.max(2, Math.round(s.h || sortedDims[2])),
+          ])
+        : null
 
-      // Store assigned role in `mesh.userData.panelRole`, `mesh.name`, `meshUuid`, and unique panel index
+      // Store assigned role in `mesh.userData.panelRole`, `mesh.name`, deterministic `meshUuid`, and unique panel index
       child.name = assignedRole
       child.userData = {
         ...child.userData,
-        key: `cad-mesh-${meshIdx}`,
-        meshUuid: child.uuid,
+        key: deterministicMeshId,
+        meshUuid: deterministicMeshId,
         isOrnament: false,
         panelRole: assignedRole,
         partName: assignedRole,
@@ -830,6 +1208,8 @@ export default function CabinetWireframe({
         partId: generatedPartId,
         basePosition: child.position.clone(),
         explodeDir: rec.explodeDir.clone(),
+        dimsMm: sortedDims,
+        subPanelsMm,
         displayDims: subPanels
           ? `${subPanels.map((s) => `${s.l} × ${s.w} × ${s.h}`).join(' + ')} mm`
           : `${sortedDims[0]} × ${sortedDims[1]} × ${sortedDims[2]} mm`,
@@ -837,13 +1217,13 @@ export default function CabinetWireframe({
 
       if (subPanels) {
         // Subdivide L-shaped or stepped panels into their real constituent rectangular sub-panels
-        // for the Cutting List while linking all sub-panel rows to the L-shaped 3D mesh (`child.uuid`).
+        // for the Cutting List while linking all sub-panel rows to the L-shaped 3D mesh (`deterministicMeshId`).
         subPanels.forEach((sub, subIdx) => {
           const rowIndex = extractedCutlistParts.length
           extractedCutlistParts.push({
             id: `${generatedPartId}-sub-${subIdx}`,
-            meshUuid: child.uuid,
-            meshUuids: [child.uuid],
+            meshUuid: deterministicMeshId,
+            meshUuids: [deterministicMeshId],
             panelIndex: meshIdx,
             panelIndices: [meshIdx],
             partIndex: rowIndex,
@@ -867,8 +1247,8 @@ export default function CabinetWireframe({
         const rowIndex = extractedCutlistParts.length
         extractedCutlistParts.push({
           id: generatedPartId,
-          meshUuid: child.uuid,
-          meshUuids: [child.uuid],
+          meshUuid: deterministicMeshId,
+          meshUuids: [deterministicMeshId],
           panelIndex: meshIdx,
           panelIndices: [meshIdx],
           partIndex: rowIndex,
@@ -932,12 +1312,13 @@ export default function CabinetWireframe({
         hwMesh.add(edgeLines)
 
         const generatedOrnamentId = `${isOrnament ? 'orn' : 'cad'}-${timestamp}-${combinedIdx}`
+        const deterministicOrnId = `${label}::orn-${hwIdx}`
 
         hwMesh.name = assignedRole
         hwMesh.userData = {
           ...hwMesh.userData,
-          key: `cad-orn-${hwIdx}`,
-          meshUuid: hwMesh.uuid,
+          key: deterministicOrnId,
+          meshUuid: deterministicOrnId,
           isOrnament,
           isHardware: false,
           category: isOrnament ? 'ornament' : assignedRole.toLowerCase(),
@@ -948,13 +1329,14 @@ export default function CabinetWireframe({
           partId: generatedOrnamentId,
           basePosition: hwMesh.position.clone(),
           explodeDir: hwRec.explodeDir.clone(),
+          dimsMm: sortedDims,
           displayDims: `${sortedDims[0]} × ${sortedDims[1]} × ${sortedDims[2]} mm`,
         }
 
         extractedCutlistParts.push({
           id: generatedOrnamentId,
-          meshUuid: hwMesh.uuid,
-          meshUuids: [hwMesh.uuid],
+          meshUuid: deterministicOrnId,
+          meshUuids: [deterministicOrnId],
           panelIndex: combinedIdx,
           panelIndices: [combinedIdx],
           partIndex: combinedIdx,
@@ -997,11 +1379,13 @@ export default function CabinetWireframe({
     })
     const panelCount = classifiedPanels.length
     const hwCount = classifiedHardware.length
-    setModelStatus(
-      hwCount > 0
-        ? `${label} (${panelCount} ${panelCount === 1 ? 'panel' : 'panels'} · ${hwCount} ${hwCount === 1 ? 'ornament' : 'ornaments'})`
-        : `${label} (${panelCount} ${panelCount === 1 ? 'panel' : 'panels'})`
-    )
+    setModelStatusInfo({
+      kind: 'custom',
+      text:
+        hwCount > 0
+          ? `${label} (${panelCount} ${panelCount === 1 ? 'panel' : 'panels'} · ${hwCount} ${hwCount === 1 ? 'ornament' : 'ornaments'})`
+          : `${label} (${panelCount} ${panelCount === 1 ? 'panel' : 'panels'})`,
+    })
   }
 
   // 1. Initialize Three.js Scene, Camera, Lighting, Grid, OrbitControls, and Raycaster
@@ -1066,29 +1450,60 @@ export default function CabinetWireframe({
     const raycaster = new THREE.Raycaster()
     const mouse = new THREE.Vector2()
     let pointerDownPos = { x: 0, y: 0 }
+    let pointerDownButton = 0
 
     const getIntersects = (event) => {
-      if (!containerRef.current) return []
+      if (!containerRef.current) return { hits: [], rect: null }
       const rect = containerRef.current.getBoundingClientRect()
-      if (!rect.width || !rect.height) return []
+      if (!rect.width || !rect.height) return { hits: [], rect: null }
       mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
       mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
       cabinetGroup.updateMatrixWorld(true)
       raycaster.setFromCamera(mouse, camera)
-      return raycaster.intersectObjects(meshListRef.current, false)
+      return { hits: raycaster.intersectObjects(meshListRef.current, false), rect }
     }
 
     const handlePointerDown = (e) => {
       pointerDownPos = { x: e.clientX, y: e.clientY }
+      pointerDownButton = e.button
+      if (isExpandedRef.current && activeToolRef.current === 'pan' && e.button === 0) {
+        canvas.style.cursor = 'grabbing'
+      }
     }
 
     const handlePointerMove = (e) => {
-      const hits = getIntersects(e)
+      const expanded = isExpandedRef.current
+      const tool = activeToolRef.current
+
+      if (expanded && tool === 'measure') {
+        const { hits, rect } = getIntersects(e)
+        if (hits.length > 0) {
+          const snapped = getSnappedHitPoint(hits[0], camera, rect)
+          measureStateRef.current.hover = snapped.point
+          measureStateRef.current.hoverSnap = snapped.snapType
+        } else {
+          measureStateRef.current.hover = null
+          measureStateRef.current.hoverSnap = null
+        }
+        canvas.style.cursor = 'crosshair'
+        setHoveredPanel(null)
+        return
+      }
+
+      if (expanded && tool === 'pan') {
+        canvas.style.cursor = e.buttons === 1 ? 'grabbing' : 'grab'
+        setHoveredPanel(null)
+        return
+      }
+
+      const { hits } = getIntersects(e)
       if (hits.length > 0) {
         const hitMesh = hits[0].object
         canvas.style.cursor = 'pointer'
         setHoveredPanel({
           partName: hitMesh.userData.panelRole || hitMesh.userData.partName,
+          dimsMm: hitMesh.userData.dimsMm || null,
+          subPanelsMm: hitMesh.userData.subPanelsMm || null,
           displayDims: hitMesh.userData.displayDims,
         })
       } else {
@@ -1099,8 +1514,8 @@ export default function CabinetWireframe({
 
     const selectHitMesh = (hitMesh) => {
       if (!hitMesh || !onSelectPartRef.current) return
-      const hitUuid = hitMesh.uuid
       const hitData = hitMesh.userData
+      const hitUuid = hitData?.meshUuid || hitData?.key || hitMesh.uuid
       const currentParts = partsRef.current || []
 
       let matchedRow = null
@@ -1144,18 +1559,72 @@ export default function CabinetWireframe({
     }
 
     const handlePointerUp = (e) => {
+      const expanded = isExpandedRef.current
+      const tool = activeToolRef.current
+
+      if (expanded && tool === 'pan') {
+        canvas.style.cursor = 'grab'
+        return
+      }
+
+      if (pointerDownButton !== 0 || e.button !== 0) return
+
       const dx = Math.abs(e.clientX - pointerDownPos.x)
       const dy = Math.abs(e.clientY - pointerDownPos.y)
       if (dx > 6 || dy > 6) return
 
-      const hits = getIntersects(e)
+      if (expanded && tool === 'measure') {
+        const { hits, rect } = getIntersects(e)
+        if (hits.length === 0) return
+        const snapped = getSnappedHitPoint(hits[0], camera, rect)
+        const ms = measureStateRef.current
+
+        if (!ms.start || ms.locked) {
+          ms.start = snapped.point.clone()
+          ms.startSnap = snapped.snapType
+          ms.end = null
+          ms.endSnap = null
+          ms.locked = false
+          setMeasurementInfo({
+            distanceMm: 0,
+            dx: 0,
+            dy: 0,
+            dz: 0,
+            axisLabel: '3D',
+            locked: false,
+          })
+        } else {
+          ms.end = snapped.point.clone()
+          ms.endSnap = snapped.snapType
+          ms.locked = true
+          const dist = ms.start.distanceTo(ms.end)
+          const axisStyle = getMeasurementAxisStyle(ms.start, ms.end)
+          setMeasurementInfo({
+            distanceMm: dist,
+            dx: Math.abs(ms.end.x - ms.start.x),
+            dy: Math.abs(ms.end.y - ms.start.y),
+            dz: Math.abs(ms.end.z - ms.start.z),
+            axisLabel: axisStyle.axisLabel,
+            locked: true,
+          })
+        }
+        return
+      }
+
+      const { hits } = getIntersects(e)
       if (hits.length > 0) {
         selectHitMesh(hits[0].object)
       }
     }
 
     const handleDoubleClick = (e) => {
-      const hits = getIntersects(e)
+      if (
+        isExpandedRef.current &&
+        (activeToolRef.current === 'measure' || activeToolRef.current === 'pan')
+      ) {
+        return
+      }
+      const { hits } = getIntersects(e)
       if (hits.length > 0) {
         const hitMesh = hits[0].object
         selectHitMesh(hitMesh)
@@ -1201,6 +1670,104 @@ export default function CabinetWireframe({
 
       controls.update()
       renderer.render(scene, camera)
+
+      // Update 60fps 2D projected Tape Measure SVG overlay & distance pill when expanded
+      if (isExpandedRef.current && containerRef.current) {
+        const cw = containerRef.current.clientWidth || 0
+        const ch = containerRef.current.clientHeight || 0
+        const ms = measureStateRef.current
+        const haloEl = measureHaloLineRef.current
+        const lineEl = measureLineRef.current
+        const startMarkEl = measureStartMarkRef.current
+        const endMarkEl = measureEndMarkRef.current
+        const hoverMarkEl = measureHoverMarkRef.current
+        const pillEl = measurePillRef.current
+        const pillTextEl = measurePillTextRef.current
+
+        const projectPt = (pt) => {
+          if (!pt || !cw || !ch) return null
+          const p = pt.clone().project(camera)
+          if (p.z > 1) return null
+          return {
+            x: (p.x + 1) * 0.5 * cw,
+            y: (1 - p.y) * 0.5 * ch,
+          }
+        }
+
+        const setMarker = (el, sc, snapType, isHoverOnly = false) => {
+          if (!el) return
+          if (!sc) {
+            el.style.display = 'none'
+            return
+          }
+          const sz = snapType === 'surface' ? 8 : 10
+          const rx = snapType === 'vertex' ? 1.5 : sz / 2
+          const fill =
+            snapType === 'vertex'
+              ? '#A855F7'
+              : snapType === 'midpoint'
+              ? '#06B6D4'
+              : '#FACC15'
+          el.setAttribute('x', (sc.x - sz / 2).toFixed(1))
+          el.setAttribute('y', (sc.y - sz / 2).toFixed(1))
+          el.setAttribute('width', String(sz))
+          el.setAttribute('height', String(sz))
+          el.setAttribute('rx', String(rx))
+          el.setAttribute('fill', fill)
+          el.setAttribute('stroke', isHoverOnly ? '#FFFFFF' : '#111827')
+          el.style.display = 'block'
+        }
+
+        const activeEnd = ms.locked ? ms.end : ms.hover
+        const s1 = projectPt(ms.start)
+        const s2 = projectPt(activeEnd)
+        const sh =
+          !ms.locked && activeToolRef.current === 'measure'
+            ? projectPt(ms.hover)
+            : null
+
+        if (s1 && s2 && haloEl && lineEl) {
+          const axisStyle = getMeasurementAxisStyle(ms.start, activeEnd)
+          const x1 = s1.x.toFixed(1)
+          const y1 = s1.y.toFixed(1)
+          const x2 = s2.x.toFixed(1)
+          const y2 = s2.y.toFixed(1)
+
+          haloEl.setAttribute('x1', x1)
+          haloEl.setAttribute('y1', y1)
+          haloEl.setAttribute('x2', x2)
+          haloEl.setAttribute('y2', y2)
+          haloEl.setAttribute('stroke-dasharray', ms.locked ? 'none' : '5 4')
+          haloEl.style.display = 'block'
+
+          lineEl.setAttribute('x1', x1)
+          lineEl.setAttribute('y1', y1)
+          lineEl.setAttribute('x2', x2)
+          lineEl.setAttribute('y2', y2)
+          lineEl.setAttribute('stroke', axisStyle.color)
+          lineEl.setAttribute('stroke-dasharray', ms.locked ? 'none' : '5 4')
+          lineEl.style.display = 'block'
+
+          if (pillEl && pillTextEl) {
+            const distMm = ms.start.distanceTo(activeEnd)
+            const unitCode = normalizeUnitCode(unitRef.current)
+            const mx = Math.max(54, Math.min(cw - 54, (s1.x + s2.x) * 0.5))
+            const my = Math.max(40, Math.min(ch - 28, (s1.y + s2.y) * 0.5))
+            pillTextEl.textContent = `${formatDimensionByUnit(distMm, unitCode)} ${unitCode}`
+            pillEl.style.borderColor = axisStyle.color
+            pillEl.style.transform = `translate(${mx.toFixed(1)}px, ${(my - 14).toFixed(1)}px) translate(-50%, -100%)`
+            pillEl.style.display = 'flex'
+          }
+        } else {
+          if (haloEl) haloEl.style.display = 'none'
+          if (lineEl) lineEl.style.display = 'none'
+          if (pillEl) pillEl.style.display = 'none'
+        }
+
+        setMarker(startMarkEl, s1, ms.startSnap, false)
+        setMarker(endMarkEl, ms.locked ? s2 : null, ms.endSnap, false)
+        setMarker(hoverMarkEl, sh, ms.hoverSnap, true)
+      }
     }
     animate()
 
@@ -1255,6 +1822,7 @@ export default function CabinetWireframe({
 
   // 2. Per-Project 3D Viewport Synchronization
   useEffect(() => {
+    clearMeasurement()
     if (!modelUrl && !modelFile) {
       buildProceduralPreset(presetType)
       return
@@ -1271,7 +1839,18 @@ export default function CabinetWireframe({
     const isObj = ext === 'obj'
 
     if (isDae && modelUrl) {
-      const colladaLoader = new ColladaLoader()
+      // Stub missing external SketchUp texture references (`model/*.jpg`) when loading from a local `blob:` URL
+      const loadingManager = new THREE.LoadingManager()
+      loadingManager.setURLModifier((url) => {
+        if (
+          url !== modelUrl &&
+          /\.(jpe?g|png|gif|bmp|webp|tga)(\?.*)?$/i.test(url)
+        ) {
+          return 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+        }
+        return url
+      })
+      const colladaLoader = new ColladaLoader(loadingManager)
       colladaLoader.load(
         modelUrl,
         (collada) => {
@@ -1387,11 +1966,137 @@ export default function CabinetWireframe({
     group.rotation.y = (rotation * Math.PI) / 180
   }, [rotation, resetTrigger])
 
+  // 5a. Synchronize OrbitControls mouse/touch behavior with the active fullscreen tool
+  useEffect(() => {
+    const controls = controlsRef.current
+    const canvas = canvasRef.current
+    if (!controls) return
+
+    controls.screenSpacePanning = true
+
+    if (!isExpanded) {
+      setActiveTool('select')
+      setHoveredToolId(null)
+      clearMeasurement()
+      controls.enableRotate = true
+      controls.enablePan = true
+      controls.enableZoom = true
+      controls.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      }
+      controls.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      }
+      if (canvas) canvas.style.cursor = 'grab'
+      return
+    }
+
+    controls.enableRotate = true
+    controls.enablePan = true
+    controls.enableZoom = true
+
+    if (activeTool === 'pan') {
+      controls.mouseButtons = {
+        LEFT: THREE.MOUSE.PAN,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.ROTATE,
+      }
+      controls.touches = {
+        ONE: THREE.TOUCH.PAN,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      }
+      if (canvas) canvas.style.cursor = 'grab'
+    } else if (activeTool === 'measure') {
+      controls.mouseButtons = {
+        LEFT: -1,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.ROTATE,
+      }
+      controls.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      }
+      if (canvas) canvas.style.cursor = 'crosshair'
+    } else {
+      controls.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      }
+      controls.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      }
+      if (canvas) canvas.style.cursor = 'grab'
+    }
+  }, [activeTool, isExpanded])
+
+  // 5b. Fullscreen SketchUp 3D Warehouse Keyboard Shortcuts (Space, T, H, Ctrl+Shift+E, Esc)
+  useEffect(() => {
+    if (!isExpanded) return
+
+    // Clear focus from the Expand/Fullscreen button so pressing Space activates Select immediately
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+
+    const handleKeyDown = (e) => {
+      const target = e.target
+      const tag = target?.tagName
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return
+      }
+
+      const key = String(e.key || '').toLowerCase()
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 'e') {
+        e.preventDefault()
+        handleZoomExtents()
+        return
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault()
+        e.stopPropagation()
+        setActiveTool('select')
+      } else if (key === 't') {
+        e.preventDefault()
+        setActiveTool('measure')
+      } else if (key === 'h') {
+        e.preventDefault()
+        setActiveTool('pan')
+      } else if (e.key === 'Escape') {
+        if (measureStateRef.current.start || measureStateRef.current.end) {
+          e.preventDefault()
+          e.stopPropagation()
+          clearMeasurement()
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true })
+  }, [isExpanded])
+
   const selectedLabel = selectedPart
     ? isAmbiguousCadName(selectedPart.part || selectedPart.part_name)
       ? selectedPart.panelRole || selectedPart.part || selectedPart.part_name
       : selectedPart.part || selectedPart.part_name
     : ''
+
+  const activeToolMeta =
+    FULLSCREEN_WAREHOUSE_TOOLS.find((t) => t.id === activeTool) ||
+    FULLSCREEN_WAREHOUSE_TOOLS[0]
 
   return (
     <div
@@ -1401,8 +2106,117 @@ export default function CabinetWireframe({
       {/* Interactive Three.js WebGL Canvas */}
       <canvas ref={canvasRef} className="w-full h-full block outline-none" />
 
+      {/* 3D Tape Measure 2D Projected SVG & Live Distance Pill (Fullscreen only) */}
+      {isExpanded && (
+        <>
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none z-10"
+            aria-hidden="true"
+          >
+            <line
+              ref={measureHaloLineRef}
+              style={{ display: 'none' }}
+              stroke="#0B0D11"
+              strokeWidth="4.5"
+              strokeOpacity="0.7"
+              strokeLinecap="round"
+            />
+            <line
+              ref={measureLineRef}
+              style={{ display: 'none' }}
+              stroke="#FACC15"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+            />
+            <rect
+              ref={measureStartMarkRef}
+              style={{ display: 'none' }}
+              strokeWidth="1.6"
+            />
+            <rect
+              ref={measureEndMarkRef}
+              style={{ display: 'none' }}
+              strokeWidth="1.6"
+            />
+            <rect
+              ref={measureHoverMarkRef}
+              style={{ display: 'none' }}
+              strokeWidth="1.5"
+            />
+          </svg>
+
+          <div
+            ref={measurePillRef}
+            style={{ display: 'none' }}
+            className="absolute top-0 left-0 pointer-events-none z-20 items-center gap-1.5 bg-zinc-950/95 border-2 border-[#FACC15] text-white px-2 py-0.5 rounded-md text-[11px] font-mono font-extrabold shadow-lg whitespace-nowrap"
+          >
+            <span ref={measurePillTextRef} />
+          </div>
+        </>
+      )}
+
+      {/* SketchUp 3D Warehouse Left Vertical Toolbar (Fullscreen only) */}
+      {isExpanded && (
+        <div
+          role="toolbar"
+          aria-label="3D Preview Fullscreen Tools"
+          className="absolute left-3 top-1/2 -translate-y-1/2 z-20 flex flex-col bg-white/95 dark:bg-zinc-900/95 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-lg py-1.5 px-1 gap-1 backdrop-blur-xs"
+        >
+          {FULLSCREEN_WAREHOUSE_TOOLS.map((tool) => {
+            const isSelectedTool = !tool.isAction && activeTool === tool.id
+            const IconComp = tool.Icon
+            return (
+              <div
+                key={tool.id}
+                className="relative flex items-center"
+                onMouseEnter={() => setHoveredToolId(tool.id)}
+                onMouseLeave={() =>
+                  setHoveredToolId((prev) => (prev === tool.id ? null : prev))
+                }
+              >
+                <button
+                  type="button"
+                  aria-label={tool.tooltip}
+                  aria-pressed={tool.isAction ? undefined : isSelectedTool}
+                  onClick={() => {
+                    if (tool.id === 'zoomExtents') {
+                      handleZoomExtents()
+                    } else {
+                      setActiveTool(tool.id)
+                    }
+                  }}
+                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition-all ${
+                    isSelectedTool
+                      ? 'bg-[#FACC15]/20 dark:bg-[#FACC15]/15 text-zinc-900 dark:text-white'
+                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  {isSelectedTool && (
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-[#EAB308]" />
+                  )}
+                  <IconComp />
+                </button>
+
+                {hoveredToolId === tool.id && (
+                  <div
+                    role="tooltip"
+                    className="pointer-events-none absolute left-full ml-3 z-30 w-max max-w-[260px] bg-[#1D4074] text-white text-[11.5px] font-semibold leading-snug px-3 py-2 rounded-lg shadow-xl border border-[#2C599D]"
+                  >
+                    <span
+                      className="absolute -left-[6px] top-1/2 -translate-y-1/2 w-0 h-0 border-y-[6px] border-y-transparent border-r-[6px] border-r-[#1D4074]"
+                      aria-hidden="true"
+                    />
+                    {tool.tooltip}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
       {/* Top-Left HUD Badge: Active Model & Controls Hint */}
-      <div className="absolute top-2.5 left-2.5 pointer-events-none flex flex-col gap-1 max-w-[46%]">
+      <div className="absolute top-2.5 left-2.5 pointer-events-none flex flex-col gap-1 max-w-[52%]">
         <div className="inline-flex items-center gap-1.5 bg-zinc-900/90 border border-zinc-700 text-zinc-200 px-2 py-1 rounded-md text-[10px] font-semibold shadow-xs max-w-full">
           <span className="w-2 h-2 rounded-full bg-[#FACC15] shrink-0 inline-block" />
           <span className="truncate">{modelStatus}</span>
@@ -1413,11 +2227,43 @@ export default function CabinetWireframe({
           )}
         </div>
         {isExpanded && (
-          <div className="inline-flex items-center gap-2 text-[10px] text-zinc-400 bg-zinc-950/75 px-2 py-0.5 rounded border border-zinc-800 w-fit">
-            <span>Orbit: Drag · Zoom: Scroll · Click: Select · Double-Click: Center</span>
+          <div className="inline-flex items-center gap-2 text-[10px] text-zinc-300 bg-zinc-950/80 px-2 py-0.5 rounded border border-zinc-800 w-fit">
+            <span className="font-bold text-[#FACC15]">
+              {activeToolMeta.label} ({activeToolMeta.shortcut})
+            </span>
+            <span className="text-zinc-500">·</span>
+            <span>{activeToolMeta.hint}</span>
           </div>
         )}
       </div>
+
+      {/* Bottom-Center Compact Tape Measure Readout Bar (Fullscreen when active/locked) */}
+      {isExpanded && measurementInfo && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-zinc-950/92 border border-[#FACC15] text-zinc-100 px-2.5 py-1 rounded-lg text-[10.5px] font-mono shadow-lg whitespace-nowrap">
+          <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#FACC15]">
+            {measurementInfo.locked ? 'Measured' : 'Click 2nd point'}
+          </span>
+          {measurementInfo.locked && (
+            <>
+              <span className="font-extrabold text-white">
+                {fmt(measurementInfo.distanceMm)}
+              </span>
+              <span className="hidden lg:inline text-zinc-400">
+                (ΔX {formatDimensionByUnit(measurementInfo.dx, activeUnit)} · ΔY{' '}
+                {formatDimensionByUnit(measurementInfo.dy, activeUnit)} · ΔZ{' '}
+                {formatDimensionByUnit(measurementInfo.dz, activeUnit)})
+              </span>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={clearMeasurement}
+            className="ml-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-[#FACC15] text-zinc-200 hover:text-zinc-950 text-[9.5px] font-sans font-bold transition-colors"
+          >
+            Clear (Esc)
+          </button>
+        </div>
+      )}
 
       {/* Top-Right HUD Dimension Callout for Active/Hovered Part */}
       {(hoveredPanel || selectedPart) && (
@@ -1443,7 +2289,11 @@ export default function CabinetWireframe({
           </div>
           <div className="text-[10px] text-zinc-300 font-mono truncate">
             {hoveredPanel
-              ? hoveredPanel.displayDims
+              ? formatPanelDims(
+                  hoveredPanel.dimsMm,
+                  hoveredPanel.subPanelsMm,
+                  hoveredPanel.displayDims
+                )
               : `${fmt(selectedPart.l)} × ${fmt(selectedPart.w)} × ${fmt(selectedPart.h)}`}
           </div>
         </div>

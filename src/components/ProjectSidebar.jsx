@@ -1,11 +1,8 @@
-import React, { useState } from 'react'
+import React from 'react'
 import {
   CheckSquare,
   Square,
   GitMerge,
-  Plus,
-  Check,
-  X,
   FolderKanban,
 } from 'lucide-react'
 import { PROJECT_SCHEDULES } from '../utils/aggregator'
@@ -18,39 +15,20 @@ import { PROJECT_SCHEDULES } from '../utils/aggregator'
  *  - High-contrast matte charcoal header (#111827) with safety-yellow `PROJECTS` badge
  *  - Vertical stack of selectable project cards with 3px `#FACC15` active bar,
  *    source badge (`3D CAD`, `OCR`, or `Preset`), and monospace part/piece counts
- *  - Multi-project selection toggles, `Consolidate Jobs`, and `Sort for Rip Cuts (W ↓)`
- *  - Bottom-anchored `+ Add Project` button with inline project creation
+ *  - Multi-project selection toggles and `Consolidate Jobs`
  */
 export default function ProjectSidebar({
   projects = PROJECT_SCHEDULES,
   selectedJobs = [],
   activeProjectId,
   onToggleJob,
-  onCreateProject,
   isConsolidated,
-  isRipSorted,
   aggregationStats,
   onConsolidateJobs,
-  onSortForRipCuts,
 }) {
-  const [isAddingProject, setIsAddingProject] = useState(false)
-  const [newProjectLabel, setNewProjectLabel] = useState('')
-
   const projectList = Array.isArray(projects)
     ? projects
     : Object.values(projects || PROJECT_SCHEDULES)
-
-  const handleConfirmAddProject = (e) => {
-    e?.preventDefault()
-    const trimmed = newProjectLabel.trim()
-    const nextIndex = projectList.length + 1
-    const finalName = trimmed || `Job ${nextIndex} (Custom Cabinet)`
-    if (typeof onCreateProject === 'function') {
-      onCreateProject(finalName)
-    }
-    setNewProjectLabel('')
-    setIsAddingProject(false)
-  }
 
   const getProjectBadge = (job) => {
     if (job.sourceType === 'ocr' || job.id?.toLowerCase().includes('ocr')) {
@@ -188,52 +166,6 @@ export default function ProjectSidebar({
             </div>
           )}
         </div>
-      </div>
-
-      {/* Bottom Anchored "+ Add Project" Footer */}
-      <div className="p-3 border-t border-gray-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-[#0B0D11]/70">
-        {isAddingProject ? (
-          <form
-            onSubmit={handleConfirmAddProject}
-            className="flex items-center gap-1 bg-white dark:bg-zinc-950 border-2 border-[#FACC15] rounded-xl px-2 py-1.5"
-          >
-            <input
-              type="text"
-              autoFocus
-              value={newProjectLabel}
-              onChange={(e) => setNewProjectLabel(e.target.value)}
-              placeholder={`Job ${projectList.length + 1} (Custom)`}
-              className="w-full min-w-0 bg-transparent text-xs font-semibold text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none"
-            />
-            <button
-              type="submit"
-              title="Confirm new project"
-              className="p-1 rounded-md bg-[#FACC15] text-zinc-950 hover:bg-[#EAB308] shrink-0 transition-colors"
-            >
-              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-            </button>
-            <button
-              type="button"
-              title="Cancel"
-              onClick={() => {
-                setIsAddingProject(false)
-                setNewProjectLabel('')
-              }}
-              className="p-1 rounded-md text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white shrink-0 transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </form>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setIsAddingProject(true)}
-            className="w-full py-2 px-3 rounded-xl bg-[#111827] dark:bg-zinc-950 hover:bg-[#FACC15] text-[#FACC15] hover:text-zinc-950 border border-[#FACC15] text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all shadow-2xs"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.6]" />
-            <span>Add Project</span>
-          </button>
-        )}
       </div>
     </div>
   )

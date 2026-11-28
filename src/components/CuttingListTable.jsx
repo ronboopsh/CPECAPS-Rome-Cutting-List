@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react'
-import { Plus, Pencil, Trash2, Check, X, Printer, FileDown, Layers } from 'lucide-react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
+import { Printer, FileDown, Layers, Download, ChevronDown } from 'lucide-react'
 import { MEASUREMENT_UNITS, normalizeUnitCode } from '../utils/exporter'
 import { disambiguateCutlistPartName, isAmbiguousCadName } from '../utils/panelClassifier'
 
@@ -30,22 +30,34 @@ export default function CuttingListTable({
   unit,
   onSetUnit,
   selectedId,
-  editingId,
-  editDraft,
   formatDim,
   onRowClick,
-  onStartEditing,
-  onChangeEditDraft,
-  onSaveEdit,
-  onCancelEdit,
-  onDeleteRow,
-  onAddPart,
   onExportCsv,
   onExportPdf,
 }) {
   const activeUnit = normalizeUnitCode(unit)
   // Default to Width descending ('w' ↓) to support table-saw rip-cut workflow
   const [sortConfig, setSortConfig] = useState({ key: 'w', direction: 'desc' })
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false)
+  const exportMenuRef = useRef(null)
+
+  useEffect(() => {
+    if (!isExportMenuOpen) return
+    const handleOutsideClick = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setIsExportMenuOpen(false)
+      }
+    }
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') setIsExportMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [isExportMenuOpen])
 
   // Preserve exact Material -> H -> Width ↓ rip sequence when Rip Sort is activated
   useEffect(() => {
@@ -206,36 +218,56 @@ export default function CuttingListTable({
           </div>
         </div>
 
-        {/* Right Toolbar Actions: Export + Primary Yellow "+ Add Part" CTA */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Right Toolbar Action: Export Dropdown (PDF / Excel) */}
+        <div ref={exportMenuRef} className="relative flex items-center shrink-0">
           <button
             type="button"
-            onClick={onExportPdf}
-            title="Print ISO Shop Cut Sheet (PDF)"
-            className="inline-flex items-center gap-1 text-xs font-bold text-zinc-800 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-transparent dark:border-zinc-700 px-2 py-1.5 rounded-lg transition-colors"
+            onClick={() => setIsExportMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={isExportMenuOpen}
+            className="inline-flex items-center gap-1.5 text-xs font-extrabold text-zinc-950 bg-[#FACC15] hover:bg-[#EAB308] active:bg-[#CA8A04] px-3 py-1.5 rounded-lg shadow-2xs transition-colors"
           >
-            <Printer className="w-3.5 h-3.5" />
-            <span className="hidden 2xl:inline">PDF</span>
+            <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Export</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 stroke-[2.5] transition-transform ${
+                isExportMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
           </button>
 
-          <button
-            type="button"
-            onClick={onExportCsv}
-            title="Export Excel / CSV Cutlist"
-            className="inline-flex items-center gap-1 text-xs font-bold text-zinc-800 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-transparent dark:border-zinc-700 px-2 py-1.5 rounded-lg transition-colors"
-          >
-            <FileDown className="w-3.5 h-3.5" />
-            <span className="hidden 2xl:inline">Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onAddPart}
-            className="inline-flex items-center gap-1 text-xs font-extrabold text-zinc-950 bg-[#FACC15] hover:bg-[#EAB308] active:bg-[#CA8A04] px-2.5 py-1.5 rounded-lg shadow-2xs transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.6]" />
-            <span>Add Part</span>
-          </button>
+          {isExportMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Export Cutting List"
+              className="absolute right-0 top-full mt-1.5 w-44 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 shadow-lg py-1 z-30"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsExportMenuOpen(false)
+                  onExportPdf?.()
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-bold text-zinc-800 dark:text-zinc-100 hover:bg-yellow-50 dark:hover:bg-[#FACC15]/15 hover:text-zinc-950 dark:hover:text-[#FACC15] transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsExportMenuOpen(false)
+                  onExportCsv?.()
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-bold text-zinc-800 dark:text-zinc-100 hover:bg-yellow-50 dark:hover:bg-[#FACC15]/15 hover:text-zinc-950 dark:hover:text-[#FACC15] transition-colors"
+              >
+                <FileDown className="w-3.5 h-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
+                <span>Excel</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -284,16 +316,13 @@ export default function CuttingListTable({
                   </th>
                 )
               })}
-              <th className="py-2.5 pl-2 pr-3 text-right w-20 select-none">
-                ACTIONS
-              </th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-gray-100 dark:divide-zinc-800/90 text-[13px]">
             {sortedParts.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-16 px-6 text-center">
+                <td colSpan={8} className="py-16 px-6 text-center">
                   <div className="mx-auto max-w-sm flex flex-col items-center gap-2.5">
                     <div className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-zinc-800/90 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center">
                       <Layers className="w-5 h-5 text-zinc-400 dark:text-[#FACC15]/70" />
@@ -302,8 +331,8 @@ export default function CuttingListTable({
                       No parts loaded in the active Cutting List
                     </p>
                     <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      Select a project in the left sidebar, upload a 3D CAD / OCR
-                      sheet, or click <span className="font-bold text-zinc-900 dark:text-[#FACC15]">+ Add Part</span> to begin.
+                      Select a project in the left sidebar or upload a 3D CAD / OCR
+                      sheet to generate the cutting list.
                     </p>
                   </div>
                 </td>
@@ -311,7 +340,6 @@ export default function CuttingListTable({
             ) : (
               sortedParts.map(({ row, displayPartName }) => {
                 const isSelected = row.id === selectedId
-                const isEditing = row.id === editingId
                 const qtyVal = Number(row.qty) || 1
                 const sourceJobs =
                   Array.isArray(row.source_jobs) && row.source_jobs.length > 0
@@ -347,244 +375,97 @@ export default function CuttingListTable({
 
                     {/* PART + CONSOLIDATED SOURCE JOB BADGES */}
                     <td className="py-2.5 px-2.5 font-semibold text-zinc-900 dark:text-zinc-100">
-                      {isEditing ? (
-                        <input
-                          type="text"
-                          value={editDraft.part}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            onChangeEditDraft({ ...editDraft, part: e.target.value })
-                          }
-                          className="w-36 px-2 py-1 text-xs bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-2 border-[#EAB308] rounded focus:outline-none"
-                        />
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span>{displayPartName}</span>
-                          {row.isOrnament && (
-                            <span className="bg-amber-400/20 text-amber-800 dark:text-amber-300 border border-amber-500/50 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded">
-                              ORNAMENT
-                            </span>
-                          )}
-                          {row.autoAdjusted && (
-                            <span
-                              title={
-                                row.adjustmentNote ||
-                                'Automatically resized to clear 3D panel intersection'
-                              }
-                              className="inline-flex items-center bg-sky-500/15 text-sky-800 dark:text-sky-300 border border-sky-500/45 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded cursor-help"
-                            >
-                              AUTO-ADJUSTED
-                            </span>
-                          )}
-                          {isMultiJob && (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-[#FACC15] text-zinc-950 border border-[#EAB308]">
-                              MERGED ×{qtyVal}
-                            </span>
-                          )}
-                          {sourceJobs.map((jobTag) => (
-                            <span
-                              key={jobTag}
-                              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                jobTag === 'OCR Scan'
-                                  ? 'bg-[#111827] dark:bg-zinc-950 text-[#FACC15] border border-zinc-700'
-                                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-300 dark:border-zinc-700'
-                              }`}
-                            >
-                              {jobTag}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{displayPartName}</span>
+                        {row.isOrnament && (
+                          <span className="bg-amber-400/20 text-amber-800 dark:text-amber-300 border border-amber-500/50 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded">
+                            ORNAMENT
+                          </span>
+                        )}
+                        {row.autoAdjusted && (
+                          <span
+                            title={
+                              row.adjustmentNote ||
+                              'Automatically resized to clear 3D panel intersection'
+                            }
+                            className="inline-flex items-center bg-sky-500/15 text-sky-800 dark:text-sky-300 border border-sky-500/45 text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded cursor-help"
+                          >
+                            AUTO-ADJUSTED
+                          </span>
+                        )}
+                        {isMultiJob && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-[#FACC15] text-zinc-950 border border-[#EAB308]">
+                            MERGED ×{qtyVal}
+                          </span>
+                        )}
+                        {sourceJobs.map((jobTag) => (
+                          <span
+                            key={jobTag}
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              jobTag === 'OCR Scan'
+                                ? 'bg-[#111827] dark:bg-zinc-950 text-[#FACC15] border border-zinc-700'
+                                : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-300 dark:border-zinc-700'
+                            }`}
+                          >
+                            {jobTag}
+                          </span>
+                        ))}
+                      </div>
                     </td>
 
                     {/* QTY */}
                     <td className="py-2.5 px-2 text-center font-mono tabular-nums">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          min="1"
-                          value={editDraft.qty}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            onChangeEditDraft({ ...editDraft, qty: e.target.value })
-                          }
-                          className="w-14 px-1.5 py-1 text-xs text-center font-mono bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-2 border-[#EAB308] rounded focus:outline-none"
-                        />
-                      ) : (
-                        <span
-                          className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-extrabold ${
-                            isMultiJob
-                              ? 'bg-[#111827] dark:bg-zinc-950 text-[#FACC15]'
-                              : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200'
-                          }`}
-                        >
-                          ×{qtyVal}
-                        </span>
-                      )}
+                      <span
+                        className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-extrabold ${
+                          isMultiJob
+                            ? 'bg-[#111827] dark:bg-zinc-950 text-[#FACC15]'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200'
+                        }`}
+                      >
+                        ×{qtyVal}
+                      </span>
                     </td>
 
                     {/* L */}
                     <td className="py-2.5 px-2 text-right font-mono text-zinc-700 dark:text-zinc-300 tabular-nums">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          value={editDraft.l}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            onChangeEditDraft({ ...editDraft, l: e.target.value })
-                          }
-                          className="w-16 px-1.5 py-1 text-xs text-right font-mono bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-2 border-[#EAB308] rounded focus:outline-none"
-                        />
-                      ) : (
-                        formatDim(row.l)
-                      )}
+                      {formatDim(row.l)}
                     </td>
 
                     {/* W */}
                     <td className="py-2.5 px-2 text-right font-mono text-zinc-900 dark:text-zinc-100 font-bold tabular-nums">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          value={editDraft.w}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            onChangeEditDraft({ ...editDraft, w: e.target.value })
-                          }
-                          className="w-16 px-1.5 py-1 text-xs text-right font-mono bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-2 border-[#EAB308] rounded focus:outline-none"
-                        />
-                      ) : (
-                        <span
-                          className={
-                            isRipSorted
-                              ? 'bg-yellow-100/90 dark:bg-[#FACC15]/20 text-zinc-950 dark:text-[#FACC15] px-1.5 py-0.5 rounded border border-[#EAB308]'
-                              : ''
-                          }
-                        >
-                          {formatDim(row.w)}
-                        </span>
-                      )}
+                      <span
+                        className={
+                          isRipSorted
+                            ? 'bg-yellow-100/90 dark:bg-[#FACC15]/20 text-zinc-950 dark:text-[#FACC15] px-1.5 py-0.5 rounded border border-[#EAB308]'
+                            : ''
+                        }
+                      >
+                        {formatDim(row.w)}
+                      </span>
                     </td>
 
                     {/* H */}
                     <td className="py-2.5 px-2 text-right font-mono text-zinc-700 dark:text-zinc-300 tabular-nums">
-                      {isEditing ? (
-                        <input
-                          type="number"
-                          value={editDraft.h}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            onChangeEditDraft({ ...editDraft, h: e.target.value })
-                          }
-                          className="w-14 px-1.5 py-1 text-xs text-right font-mono bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-2 border-[#EAB308] rounded focus:outline-none"
-                        />
-                      ) : (
-                        formatDim(row.h)
-                      )}
+                      {formatDim(row.h)}
                     </td>
 
                     {/* CORNER */}
                     <td className="py-2.5 px-2.5 text-zinc-600 dark:text-zinc-400">
-                      {isEditing ? (
-                        <select
-                          value={editDraft.corner}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            onChangeEditDraft({ ...editDraft, corner: e.target.value })
-                          }
-                          className="px-1.5 py-1 text-xs bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-2 border-[#EAB308] rounded focus:outline-none"
-                        >
-                          <option value="None">None</option>
-                          <option value="Edge 1x">Edge 1x</option>
-                          <option value="Edge 2x">Edge 2x</option>
-                          <option value="Edge 4x">Edge 4x</option>
-                          <option value="Notch">Notch</option>
-                          <option value="Chamfer">Chamfer</option>
-                          <option value="Custom">Custom</option>
-                        </select>
-                      ) : (
-                        <span
-                          className={
-                            row.corner === 'None'
-                              ? 'text-zinc-500 dark:text-zinc-500'
-                              : 'text-zinc-800 dark:text-zinc-200 font-medium'
-                          }
-                        >
-                          {row.corner || (row.isOrnament ? 'Custom' : 'None')}
-                        </span>
-                      )}
+                      <span
+                        className={
+                          row.corner === 'None'
+                            ? 'text-zinc-500 dark:text-zinc-500'
+                            : 'text-zinc-800 dark:text-zinc-200 font-medium'
+                        }
+                      >
+                        {row.corner || (row.isOrnament ? 'Custom' : 'None')}
+                      </span>
                     </td>
 
                     {/* MATERIAL */}
-                    <td className="py-2.5 px-2.5 text-zinc-800 dark:text-zinc-200 font-medium">
-                      {isEditing ? (
-                        <select
-                          value={editDraft.material}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            onChangeEditDraft({
-                              ...editDraft,
-                              material: e.target.value,
-                            })
-                          }
-                          className="px-1.5 py-1 text-xs bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-2 border-[#EAB308] rounded focus:outline-none"
-                        >
-                          <option value="18mm Marine Plywood">
-                            18mm Marine Plywood
-                          </option>
-                          <option value="MDF">MDF</option>
-                          <option value="Plywood">Plywood</option>
-                          <option value="Oak Veneer">Oak Veneer</option>
-                          <option value="Solid Wood / Custom">
-                            Solid Wood / Custom
-                          </option>
-                        </select>
-                      ) : (
-                        row.material ||
-                        (row.isOrnament ? 'Solid Wood / Custom' : '18mm Marine Plywood')
-                      )}
-                    </td>
-
-                    {/* ACTIONS */}
-                    <td className="py-2.5 pl-2 pr-3 text-right">
-                      {isEditing ? (
-                        <div className="inline-flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            title="Save changes"
-                            onClick={onSaveEdit}
-                            className="p-1.5 rounded-md bg-[#FACC15] text-zinc-950 hover:bg-[#EAB308] transition-colors"
-                          >
-                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Cancel"
-                            onClick={onCancelEdit}
-                            className="p-1.5 rounded-md text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="inline-flex items-center justify-end gap-1 text-zinc-700 dark:text-zinc-300">
-                          <button
-                            type="button"
-                            title="Edit row"
-                            onClick={(e) => onStartEditing(e, row)}
-                            className="p-1.5 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-950 hover:bg-[#FACC15] transition-colors"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete row"
-                            onClick={(e) => onDeleteRow(e, row)}
-                            className="p-1.5 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-950 hover:bg-[#FACC15] transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
+                    <td className="py-2.5 pl-2.5 pr-3 text-zinc-800 dark:text-zinc-200 font-medium">
+                      {row.material ||
+                        (row.isOrnament ? 'Solid Wood / Custom' : '18mm Marine Plywood')}
                     </td>
                   </tr>
                 )
