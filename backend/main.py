@@ -41,12 +41,13 @@ def startup_self_test():
     if reds and os.environ.get("ROME_STRICT_START") == "1":
         raise RuntimeError("Startup self-test RED: " + ", ".join(reds))
  
-# Enable CORS for Vite frontend development
+# Enable CORS for Vite frontend development & Vercel deployments
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173",
         "https://romecutlist.vercel.app",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
     ],
     allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
@@ -87,9 +88,13 @@ class RemnantMatchRequest(BaseModel):
  
 # ----------------- Endpoints -----------------
  
-@app.get("/health")
+@app.api_route("/", methods=["GET", "HEAD"])
+def root_health_check():
+    return {"status": "ok"}
+
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health_check():
-    return {"status": "online", "system": "Rome Cabinets Shop-Floor Coordinator"}
+    return {"status": "ok", "system": "Rome Cabinets Shop-Floor Coordinator"}
  
 @app.post("/api/upload-cad", response_model=List[PartEntity])
 async def upload_cad(file: UploadFile = File(...), project_id: str = "job-cad-default"):
@@ -140,7 +145,7 @@ async def upload_ocr(file: UploadFile = File(...), project_id: str = "job-ocr-de
             shutil.copyfileobj(file.file, buffer)
  
         # Returns extracted row parts + image URL / base64 for side-by-side preview
-        ocr_result = run_stage("ocr", process_ocr_sheet, temp_path, project_id=project_id, timeout_s=30.0)
+        ocr_result = run_stage("ocr", process_ocr_sheet, temp_path, project_id=project_id, timeout_s=75.0)
         if not ocr_result.get("parts"):
             log_event("WARN", "RC-203", "ocr", "image read but 0 cutlist rows found", run_id=project_id)
             ocr_result["warning"] = "[RC-203] Image read but no cutlist rows found. Retake photo flat and well-lit."

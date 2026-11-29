@@ -143,13 +143,15 @@ export default function UploadCard({
         </div>
         <p className="text-[11px] font-extrabold tracking-wide text-zinc-900 dark:text-zinc-100 uppercase">
           {isOcrLoading
-            ? 'Running OCR Scan...'
+            ? 'Scanning Cutlist Photo...'
             : uploadMode === 'ocr'
             ? 'Drop Paper Cutlist Photo'
             : 'Drop 3D CAD Files'}
         </p>
         <p className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5 truncate max-w-full">
-          {uploadedFile
+          {isOcrLoading
+            ? 'First scan after inactivity may take up to 60s while server wakes up'
+            : uploadedFile
             ? `Loaded: ${uploadedFile}`
             : uploadMode === 'ocr'
             ? '.png, .jpg, .webp, .bmp or camera'

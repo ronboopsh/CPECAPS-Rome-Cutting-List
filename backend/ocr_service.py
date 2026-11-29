@@ -25,26 +25,32 @@ It never fabricates data: if nothing can be read, it returns zero rows.
 from __future__ import annotations
 
 import base64
+import ctypes
+import gc
 import importlib.util
 import os
 import re
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
+# Keep OpenCV single-threaded on constrained 0.1-vCPU containers (Render Free Tier)
+# so it does not allocate per-thread scratch pools.
+try:
+    cv2.setNumThreads(1)
+except Exception:  # pragma: no cover
+    pass
+
 # --------------------------------------------------------------------------
 # 0. OCR engine detection (priority: RapidOCR -> EasyOCR -> Tesseract)
 # --------------------------------------------------------------------------
-try:
-    from rapidocr_onnxruntime import RapidOCR  # type: ignore
-    HAS_RAPIDOCR = True
-except Exception:  # pragma: no cover
-    RapidOCR = None
-    HAS_RAPIDOCR = False
+# Detect RapidOCR & EasyOCR lazily via find_spec so neither onnxruntime (~50 MB)
+# nor PyTorch (~250 MB) is loaded at FastAPI startup until the first OCR scan.
+RapidOCR = None
+HAS_RAPIDOCR = importlib.util.find_spec("rapidocr_onnxruntime") is not None
 
-# Check EasyOCR availability lazily via find_spec so PyTorch (~250 MB RSS) is
-# NOT loaded into memory when lightweight RapidOCR is the active engine.
 easyocr = None
 HAS_EASYOCR = importlib.util.find_spec("easyocr") is not None
 
@@ -57,6 +63,12 @@ except Exception:  # pragma: no cover
 
 CONFIDENCE_THRESHOLD = 0.80
 VALID_THICKNESSES = (3, 4, 6, 9, 12, 15, 16, 18, 20, 25, 30, 32, 36)
+MAX_OCR_IMAGE_DIM = 1400
+MAX_OCR_UPSCALE_DIM = 1600
+
+# Serializes OCR pipeline execution and lazy ONNX/reader initialization so
+# concurrent uploads or double-taps never allocate two pipelines at once.
+_OCR_LOCK = threading.RLock()
 
 _RAPID_READER = None
 _EASY_READER = None
@@ -93,27 +105,79 @@ DIGIT_TRANSLATION = str.maketrans({
 })
 
 
+def _release_memory() -> None:
+    """Force Python GC and return freed glibc heap arenas to Linux (Render 512 MB cap)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
+def _cap_image_dim(img: np.ndarray, max_dim: int = MAX_OCR_IMAGE_DIM) -> np.ndarray:
+    """Strictly cap decoded image dimensions so high-res phone photos never spike RAM."""
+    h, w = img.shape[:2]
+    longest = max(h, w)
+    if longest > max_dim:
+        scale = max_dim / float(longest)
+        return cv2.resize(
+            img,
+            (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    return img
+
+
 def _get_rapid_reader():
-    global _RAPID_READER
-    if _RAPID_READER is None:
-        threads = min(2, os.cpu_count() or 2)
-        try:
-            _RAPID_READER = RapidOCR(
-                intra_op_num_threads=threads,
-                inter_op_num_threads=1,
+    global RapidOCR, _RAPID_READER
+    if _RAPID_READER is not None:
+        return _RAPID_READER
+    with _OCR_LOCK:
+        if _RAPID_READER is None:
+            os.environ.setdefault("OMP_NUM_THREADS", "1")
+            os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+            if RapidOCR is None:
+                from rapidocr_onnxruntime import RapidOCR as _RapidOCR  # type: ignore
+                RapidOCR = _RapidOCR
+
+            init_attempts = (
+                {
+                    "intra_op_num_threads": 1,
+                    "inter_op_num_threads": 1,
+                    "det_limit_side_len": 960,
+                    "use_cls": False,
+                    "rec_batch_num": 4,
+                },
+                {
+                    "intra_op_num_threads": 1,
+                    "inter_op_num_threads": 1,
+                    "det_limit_side_len": 960,
+                },
+                {
+                    "intra_op_num_threads": 1,
+                    "inter_op_num_threads": 1,
+                },
+                {},
             )
-        except TypeError:  # pragma: no cover
-            _RAPID_READER = RapidOCR()
+            for kwargs in init_attempts:
+                try:
+                    _RAPID_READER = RapidOCR(**kwargs)
+                    break
+                except TypeError:  # pragma: no cover
+                    continue
     return _RAPID_READER
 
 
 def _get_easy_reader():
     global easyocr, _EASY_READER
-    if easyocr is None:
-        import easyocr as _easyocr_mod  # type: ignore
-        easyocr = _easyocr_mod
-    if _EASY_READER is None:
-        _EASY_READER = easyocr.Reader(["en"], gpu=False, verbose=False)
+    if _EASY_READER is not None:
+        return _EASY_READER
+    with _OCR_LOCK:
+        if easyocr is None:
+            import easyocr as _easyocr_mod  # type: ignore
+            easyocr = _easyocr_mod
+        if _EASY_READER is None:
+            _EASY_READER = easyocr.Reader(["en"], gpu=False, verbose=False)
     return _EASY_READER
 
 
@@ -137,18 +201,16 @@ def preprocess_dual(img: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     - norm_gray: softly shadow-normalized CLAHE grayscale for neural OCR
     - grid_bin: adaptive binary mask strictly for detecting black table borders
     """
-
-    max_dim = 1600
-    h, w = img.shape[:2]
-    if max(h, w) > max_dim:
-        scale = max_dim / float(max(h, w))
-        img = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img.copy()
+    capped = _cap_image_dim(img, max_dim=MAX_OCR_IMAGE_DIM)
+    gray = cv2.cvtColor(capped, cv2.COLOR_BGR2GRAY) if capped.ndim == 3 else capped.copy()
+    if capped is not img:
+        del capped
     bg = cv2.medianBlur(gray, 51)
-    norm_gray = cv2.divide(gray, bg, scale=255)
+    norm = cv2.divide(gray, bg, scale=255)
+    del gray, bg
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    norm_gray = clahe.apply(norm_gray)
+    norm_gray = clahe.apply(norm)
+    del norm
     grid_bin = cv2.adaptiveThreshold(
         norm_gray,
         255,
@@ -161,14 +223,18 @@ def preprocess_dual(img: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
 
 
 def preprocess(img: np.ndarray) -> np.ndarray:
-    """Whole-image grayscale preprocessing for borderless fallback sheets."""
-    norm_gray, _ = preprocess_dual(img)
+    """Whole-image grayscale preprocessing for borderless fallback sheets (capped at 1600px)."""
+    norm_gray, grid_bin = preprocess_dual(img)
+    del grid_bin
     h, w = norm_gray.shape
-    if max(h, w) < 2600:
-        s = 2600.0 / max(h, w)
-        norm_gray = cv2.resize(
+    longest = max(h, w)
+    if longest < MAX_OCR_UPSCALE_DIM:
+        s = float(MAX_OCR_UPSCALE_DIM) / float(longest)
+        upscaled = cv2.resize(
             norm_gray, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC
         )
+        del norm_gray
+        return upscaled
     return norm_gray
 
 
@@ -302,13 +368,16 @@ def straighten_table(
     )
 
     contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    del grid_mask, dilated
     if not contours:
+        del h_lines, v_lines
         return norm_gray, grid_bin, False
 
     contours = sorted(contours, key=cv2.contourArea, reverse=True)
     main_cnt = contours[0]
     main_area = cv2.contourArea(main_cnt)
     if main_area < 0.15 * (h * w):
+        del h_lines, v_lines
         return norm_gray, grid_bin, False
 
     region_mask = np.zeros((h, w), dtype=np.uint8)
@@ -319,6 +388,7 @@ def straighten_table(
 
     # 1) Try exact 4-outer-line intersection on the main table first
     quad = _quad_from_outer_lines(h_lines, v_lines, region_mask, (h, w))
+    del h_lines, v_lines, region_mask
 
     # 2) Fallback to approxPolyDP / convex-hull extreme corners
     if quad is None:
@@ -845,16 +915,22 @@ def _batch_read_cells_rapid(
     if pending_crops_bgr:
         reader = _get_rapid_reader()
         text_rec = getattr(reader, "text_rec", None)
-        if callable(text_rec):
-            rec_out, _ = text_rec(pending_crops_bgr)
-        else:
-            rec_out = []
-            for bgr in pending_crops_bgr:
-                r_single, _ = reader(bgr, use_det=False, use_cls=False, use_rec=True)
-                if r_single and len(r_single[0]) >= 2:
-                    rec_out.append((str(r_single[0][0]), float(r_single[0][1])))
-                else:
-                    rec_out.append(("", 0.0))
+        rec_out: List[Tuple[str, float]] = []
+        chunk_size = 8
+        for start in range(0, len(pending_crops_bgr), chunk_size):
+            chunk = pending_crops_bgr[start : start + chunk_size]
+            if callable(text_rec):
+                chunk_out, _ = text_rec(chunk)
+                rec_out.extend(chunk_out)
+            else:
+                for bgr in chunk:
+                    r_single, _ = reader(bgr, use_det=False, use_cls=False, use_rec=True)
+                    if r_single and len(r_single[0]) >= 2:
+                        rec_out.append((str(r_single[0][0]), float(r_single[0][1])))
+                    else:
+                        rec_out.append(("", 0.0))
+            del chunk
+        pending_crops_bgr.clear()
 
         grouped: Dict[int, List[Tuple[str, float]]] = {}
         for cell_idx, item in zip(pending_cell_ids, rec_out):
@@ -877,11 +953,14 @@ def _batch_read_cells_rapid(
                 raw_crop = cell_raw_crops.get(idx)
                 if raw_crop is not None and raw_crop.size > 0:
                     padded = _upscale_and_pad(raw_crop, min_height=120, pad=18)
-                    res_det, _ = reader(cv2.cvtColor(padded, cv2.COLOR_GRAY2BGR))
+                    padded_bgr = cv2.cvtColor(padded, cv2.COLOR_GRAY2BGR)
+                    res_det, _ = reader(padded_bgr)
                     results[idx] = _parse_rapid_det_output(res_det)
+                    del padded, padded_bgr
                 else:
                     results[idx] = ("", 0.0)
 
+    del pending_crops_bgr, cell_raw_crops
     return [r if r is not None else ("", 0.0) for r in results]
 
 
@@ -1730,78 +1809,117 @@ def parse_row(row: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 def process_ocr_sheet(
     image_path: str, project_id: str = "job-ocr-default"
 ) -> Dict[str, Any]:
-    img = cv2.imread(image_path)
-    if img is None:
-        raise ValueError("Could not read the image file.")
+    with _OCR_LOCK:
+        img = None
+        norm_gray = None
+        grid_bin = None
+        warped_gray = None
+        warped_bin = None
+        h_lines = None
+        v_lines = None
+        upscaled_gray = None
+        try:
+            img = cv2.imread(image_path)
+            if img is None:
+                raise ValueError("Could not read the image file.")
 
-    engine = _active_engine_name()
-    norm_gray, grid_bin = preprocess_dual(img)
-    warped_gray, warped_bin, warped_ok = straighten_table(norm_gray, grid_bin)
+            # Enforce strict decoded resolution cap before any preprocessing or encoding
+            img = _cap_image_dim(img, max_dim=MAX_OCR_IMAGE_DIM)
 
-    parts: List[Dict[str, Any]] = []
-    project_title: str = ""
-
-    if warped_ok:
-        x_lines, y_lines, _, v_lines = detect_table_grid(warped_bin)
-        if len(y_lines) >= 4 and len(x_lines) >= 4:
-            parts, project_title = _extract_table_parts(
-                warped_gray, warped_bin, x_lines, y_lines, v_lines
+            # Encode compact review preview early so full 3-channel `img` can be freed
+            # immediately before perspective warping & ONNX inference.
+            thumb = _cap_image_dim(img, max_dim=1200)
+            ok, buf = cv2.imencode(
+                ".jpg", thumb, [int(cv2.IMWRITE_JPEG_QUALITY), 80]
             )
-
-    # Borderless / fallback path if no grid table was extracted
-    if not parts:
-        upscaled_gray = norm_gray
-        uh, uw = upscaled_gray.shape
-        if max(uh, uw) < 2600:
-            s = 2600.0 / max(uh, uw)
-            upscaled_gray = cv2.resize(
-                upscaled_gray, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC
+            preview = (
+                "data:image/jpeg;base64," + base64.b64encode(buf).decode()
+                if ok
+                else None
             )
-        words, engine = read_words(upscaled_gray)
-        grouped = group_rows(words)
-        for row in grouped:
-            p = parse_row(row)
-            if p:
-                p["id"] = f"ocr-{len(parts) + 1}"
-                parts.append(p)
-            elif not parts and not project_title:
-                row_txt = " ".join(str(w.get("text", "")).strip() for w in row)
-                cand_title = _clean_project_title(row_txt)
-                if cand_title:
-                    project_title = cand_title
+            if thumb is not img:
+                del thumb
+            del buf
 
-    # Encode preview thumbnail for side-by-side review modal
-    ok, buf = cv2.imencode(
-        ".jpg",
-        img
-        if max(img.shape[:2]) < 1600
-        else cv2.resize(
-            img,
-            None,
-            fx=1600 / max(img.shape[:2]),
-            fy=1600 / max(img.shape[:2]),
-        ),
-    )
-    preview = (
-        "data:image/jpeg;base64," + base64.b64encode(buf).decode() if ok else None
-    )
+            engine = _active_engine_name()
+            norm_gray, grid_bin = preprocess_dual(img)
+            del img
+            img = None
 
-    flagged = sum(
-        1
-        for p in parts
-        for k in ("part_name", "quantity", "length", "width", "thickness")
-        if p[f"{k}_confidence"] < CONFIDENCE_THRESHOLD
-    )
-    return {
-        "status": "ok",
-        "engine": engine,
-        "project_id": project_id,
-        "project_title": project_title or "",
-        "parts": parts,
-        "rows": parts,
-        "flagged_cells": flagged,
-        "imageUrl": preview,
-    }
+            warped_gray, warped_bin, warped_ok = straighten_table(norm_gray, grid_bin)
+            del grid_bin
+            grid_bin = None
+
+            parts: List[Dict[str, Any]] = []
+            project_title: str = ""
+
+            if warped_ok:
+                x_lines, y_lines, h_lines, v_lines = detect_table_grid(warped_bin)
+                del h_lines
+                h_lines = None
+                if len(y_lines) >= 4 and len(x_lines) >= 4:
+                    parts, project_title = _extract_table_parts(
+                        warped_gray, warped_bin, x_lines, y_lines, v_lines
+                    )
+                del v_lines
+                v_lines = None
+
+            if warped_gray is not norm_gray:
+                del warped_gray
+            warped_gray = None
+            del warped_bin
+            warped_bin = None
+
+            # Borderless / fallback path if no grid table was extracted (never upscale > 1600px)
+            if not parts:
+                upscaled_gray = norm_gray
+                uh, uw = upscaled_gray.shape
+                longest = max(uh, uw)
+                if longest < MAX_OCR_UPSCALE_DIM:
+                    s = float(MAX_OCR_UPSCALE_DIM) / float(longest)
+                    upscaled_gray = cv2.resize(
+                        upscaled_gray, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC
+                    )
+                words, engine = read_words(upscaled_gray)
+                if upscaled_gray is not norm_gray:
+                    del upscaled_gray
+                upscaled_gray = None
+                grouped = group_rows(words)
+                for row in grouped:
+                    p = parse_row(row)
+                    if p:
+                        p["id"] = f"ocr-{len(parts) + 1}"
+                        parts.append(p)
+                    elif not parts and not project_title:
+                        row_txt = " ".join(
+                            str(w.get("text", "")).strip() for w in row
+                        )
+                        cand_title = _clean_project_title(row_txt)
+                        if cand_title:
+                            project_title = cand_title
+
+            del norm_gray
+            norm_gray = None
+
+            flagged = sum(
+                1
+                for p in parts
+                for k in ("part_name", "quantity", "length", "width", "thickness")
+                if p[f"{k}_confidence"] < CONFIDENCE_THRESHOLD
+            )
+            return {
+                "status": "ok",
+                "engine": engine,
+                "project_id": project_id,
+                "project_title": project_title or "",
+                "parts": parts,
+                "rows": parts,
+                "flagged_cells": flagged,
+                "imageUrl": preview,
+            }
+        finally:
+            del img, norm_gray, grid_bin, warped_gray, warped_bin, h_lines, v_lines, upscaled_gray
+            _release_memory()
 
 
 # Backwards-compatible name used by tests/benchmark_suite.py

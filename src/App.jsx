@@ -352,7 +352,9 @@ export default function App() {
     })
 
     setIsOcrLoading(true)
-    triggerToast(`Running OCR on ${fileObj.name}...`)
+    triggerToast(
+      `Scanning ${fileObj.name}... First scan after inactivity can take up to a minute while the cloud server wakes up.`
+    )
 
     try {
       const res = await uploadOcrImageApi(fileObj)
