@@ -73,7 +73,7 @@ export default function ProjectSidebar({
         </div>
 
         {/* Selectable Vertical Project Cards */}
-        <div className="p-3 space-y-1.5 overflow-y-auto flex-1 max-h-[320px] lg:max-h-none">
+        <div className="p-3 space-y-1.5 overflow-y-auto flex-1 min-h-0">
           {projectList.map((job) => {
             const isSelected = selectedJobs.includes(job.id)
             const isFocused3d = activeProjectId === job.id

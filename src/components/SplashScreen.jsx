@@ -51,7 +51,7 @@ export default function CarpenterSplash({
       role="button"
       tabIndex={0}
       aria-label="Click anywhere to enter Rome Cabinets Workshop"
-      className={`fixed inset-0 z-50 w-screen h-screen overflow-hidden cursor-pointer select-none flex flex-col items-center justify-between p-6 md:p-10 transition-all duration-500 ease-out ${
+      className={`fixed inset-0 z-50 w-screen h-[100dvh] overflow-hidden cursor-pointer select-none flex flex-col items-center justify-between p-4 sm:p-6 md:p-10 pb-[max(1rem,env(safe-area-inset-bottom))] transition-all duration-500 ease-out ${
         isExiting ? 'opacity-0 scale-105 pointer-events-none' : 'opacity-100 scale-100'
       }`}
       style={{ backgroundColor: '#0B0D11' }}
@@ -92,7 +92,7 @@ export default function CarpenterSplash({
          ============================================================ */}
 
       {/* 1. TOP-LEFT: Circular Saw Blade (with rotation & Ø250mm callout) */}
-      <div className="absolute top-[6%] left-[5%] md:left-[7%] w-36 h-36 md:w-44 md:h-44 pointer-events-none tool-fly-top-left">
+      <div className="absolute top-[2%] left-[2%] sm:top-[5%] sm:left-[4%] lg:top-[6%] lg:left-[7%] w-24 h-24 sm:w-36 sm:h-36 md:w-44 md:h-44 opacity-85 lg:opacity-100 pointer-events-none tool-fly-top-left">
         <div className="w-full h-full tool-idle-saw">
           <svg viewBox="0 0 180 180" fill="none" className="w-full h-full">
             {/* Outer dimension reference circle */}
@@ -140,7 +140,7 @@ export default function CarpenterSplash({
       </div>
 
       {/* 2. BOTTOM-LEFT: Claw Hammer (Outline with dimension ticks) */}
-      <div className="absolute bottom-[8%] left-[5%] md:left-[7%] w-40 h-40 md:w-48 md:h-48 pointer-events-none tool-fly-bottom-left">
+      <div className="absolute bottom-[11%] left-[2%] sm:bottom-[8%] sm:left-[4%] lg:left-[7%] w-24 h-24 sm:w-40 sm:h-40 md:w-48 md:h-48 opacity-85 lg:opacity-100 pointer-events-none tool-fly-bottom-left">
         <div className="w-full h-full tool-idle-float">
           <svg viewBox="0 0 200 200" fill="none" className="w-full h-full">
             <g transform="rotate(-28 100 100)">
@@ -189,7 +189,7 @@ export default function CarpenterSplash({
       </div>
 
       {/* 3. TOP-RIGHT: Carpenter's Framing L-Square (with metric tick marks & 90° callout) */}
-      <div className="absolute top-[6%] right-[5%] md:right-[7%] w-40 h-40 md:w-48 md:h-48 pointer-events-none tool-fly-top-right">
+      <div className="absolute top-[2%] right-[2%] sm:top-[5%] sm:right-[4%] lg:top-[6%] lg:right-[7%] w-24 h-24 sm:w-40 sm:h-40 md:w-48 md:h-48 opacity-85 lg:opacity-100 pointer-events-none tool-fly-top-right">
         <div className="w-full h-full tool-idle-float">
           <svg viewBox="0 0 200 200" fill="none" className="w-full h-full">
             <g transform="rotate(12 100 100)">
@@ -247,7 +247,7 @@ export default function CarpenterSplash({
       </div>
 
       {/* 4. RIGHT MIDDLE: Hand Saw (Toothed tapered blade + D-Handle outline) */}
-      <div className="absolute top-[41%] right-[3%] md:right-[5%] w-44 h-36 md:w-56 md:h-44 pointer-events-none tool-fly-right">
+      <div className="absolute top-[16.5%] right-[2%] sm:top-[41%] sm:right-[2%] lg:right-[5%] w-28 h-20 sm:w-44 sm:h-36 md:w-56 md:h-44 opacity-80 sm:opacity-90 lg:opacity-100 pointer-events-none tool-fly-right">
         <div className="w-full h-full tool-idle-float">
           <svg viewBox="0 0 240 150" fill="none" className="w-full h-full">
             <g transform="rotate(-14 120 75)">
@@ -295,7 +295,7 @@ export default function CarpenterSplash({
       </div>
 
       {/* 5. BOTTOM-RIGHT: Tape Measure (Case outline + extended graduated blade) */}
-      <div className="absolute bottom-[8%] right-[5%] md:right-[7%] w-44 h-36 md:w-52 md:h-44 pointer-events-none tool-fly-bottom-right">
+      <div className="absolute bottom-[11%] right-[2%] sm:bottom-[8%] sm:right-[4%] lg:right-[7%] w-28 h-20 sm:w-44 sm:h-36 md:w-52 md:h-44 opacity-85 lg:opacity-100 pointer-events-none tool-fly-bottom-right">
         <div className="w-full h-full tool-idle-float">
           <svg viewBox="0 0 220 160" fill="none" className="w-full h-full">
             {/* Extended Measuring Blade & End Hook */}
@@ -350,7 +350,7 @@ export default function CarpenterSplash({
       </div>
 
       {/* 6. LEFT MIDDLE: Wood Chisel (Bevel-edge cabinetmaker's chisel outline) */}
-      <div className="absolute top-[42%] left-[3%] md:left-[5%] w-44 h-36 md:w-52 md:h-40 pointer-events-none tool-fly-left">
+      <div className="absolute top-[16.5%] left-[2%] sm:top-[42%] sm:left-[2%] lg:left-[5%] w-28 h-20 sm:w-44 sm:h-36 md:w-52 md:h-40 opacity-80 sm:opacity-90 lg:opacity-100 pointer-events-none tool-fly-left">
         <div className="w-full h-full tool-idle-float">
           <svg viewBox="0 0 230 140" fill="none" className="w-full h-full">
             <g transform="rotate(14 115 70)">
@@ -393,9 +393,10 @@ export default function CarpenterSplash({
         </div>
       </div>
 
-      {/* 7. TOP CENTER-LEFT/RIGHT: Vernier Caliper / Precision Gauge (flying in from top) */}
-      <div className="hidden lg:block absolute top-[4%] left-[31%] w-44 h-28 pointer-events-none tool-fly-top">
-        <div className="w-full h-full tool-idle-float">
+      {/* 7. TOP CENTER: Vernier Caliper / Precision Gauge (flying in from top) */}
+      <div className="absolute top-[3%] left-1/2 -translate-x-1/2 lg:translate-x-0 lg:top-[4%] lg:left-[31%] w-32 h-16 sm:w-40 sm:h-24 lg:w-44 lg:h-28 opacity-85 lg:opacity-100 pointer-events-none">
+        <div className="w-full h-full tool-fly-top">
+          <div className="w-full h-full tool-idle-float">
           <svg viewBox="0 0 220 110" fill="none" className="w-full h-full">
             {/* Main Beam */}
             <rect x="24" y="34" width="176" height="16" stroke="#E4E4E7" strokeWidth="1.4" />
@@ -421,11 +422,13 @@ export default function CarpenterSplash({
             </text>
           </svg>
         </div>
+        </div>
       </div>
 
-      {/* 8. BOTTOM CENTER-RIGHT: Plunge Router / CNC Spindle Outline (flying in from bottom) */}
-      <div className="hidden lg:block absolute bottom-[4%] right-[29%] w-40 h-36 pointer-events-none tool-fly-bottom">
-        <div className="w-full h-full tool-idle-float">
+      {/* 8. BOTTOM CENTER: Plunge Router / CNC Spindle Outline (flying in from bottom) */}
+      <div className="absolute bottom-[10.5%] left-1/2 -translate-x-1/2 lg:left-auto lg:translate-x-0 lg:bottom-[4%] lg:right-[29%] w-24 h-20 sm:w-36 sm:h-32 lg:w-40 lg:h-36 opacity-85 lg:opacity-100 pointer-events-none">
+        <div className="w-full h-full tool-fly-bottom">
+          <div className="w-full h-full tool-idle-float">
           <svg viewBox="0 0 180 150" fill="none" className="w-full h-full">
             {/* Motor Housing Cylinder */}
             <rect x="62" y="18" width="56" height="58" rx="6" stroke="#FACC15" strokeWidth="1.6" />
@@ -454,30 +457,31 @@ export default function CarpenterSplash({
             </text>
           </svg>
         </div>
+        </div>
       </div>
 
       {/* ============================================================
           CENTERPIECE: ROME MODULAR SYSTEMS LOGO & TITLE
          ============================================================ */}
-      <div className="relative z-10 flex flex-col items-center text-center max-w-2xl px-4 my-auto">
+      <div className="relative z-10 flex flex-col items-center text-center max-w-2xl w-full px-3 sm:px-4 my-auto">
         {/* Glowing frame around the ROME MODULAR SYSTEMS Logo */}
-        <div className="p-2 md:p-3 rounded-2xl bg-zinc-950/90 border-2 border-[#FACC15]/80 shadow-[0_0_60px_-12px_rgba(250,204,21,0.35)] mb-7 transform hover:scale-[1.02] transition-transform duration-300">
+        <div className="p-2 md:p-3 rounded-2xl bg-zinc-950/90 border-2 border-[#FACC15]/80 shadow-[0_0_60px_-12px_rgba(250,204,21,0.35)] mb-5 sm:mb-7 transform hover:scale-[1.02] transition-transform duration-300 max-w-full">
           <RomeLogo
             logoPath={logoPath}
             preferImage={preferCustomLogo}
             variant="full"
-            className="w-[290px] sm:w-[390px] md:w-[460px] h-auto"
+            className="w-[250px] sm:w-[390px] md:w-[460px] max-w-full h-auto"
           />
         </div>
 
         {/* Main Industrial Subtitle */}
-        <h1 className="text-sm sm:text-base md:text-lg font-extrabold tracking-[0.22em] text-zinc-100 uppercase">
+        <h1 className="text-xs sm:text-base md:text-lg font-extrabold tracking-[0.16em] sm:tracking-[0.22em] text-zinc-100 uppercase px-2">
           AUTOMATED CUTTING LIST &amp; SHOP-FLOOR COORDINATOR
         </h1>
 
-        <div className="w-28 h-1 bg-[#FACC15] rounded-full my-4" />
+        <div className="w-24 sm:w-28 h-1 bg-[#FACC15] rounded-full my-3.5 sm:my-4" />
 
-        <p className="text-xs sm:text-sm text-zinc-400 max-w-lg leading-relaxed font-medium">
+        <p className="text-xs sm:text-sm text-zinc-400 max-w-md sm:max-w-lg leading-relaxed font-medium px-2">
           Precision panel nesting, 3D isometric cabinet inspection, and real-time sheet stock
           tracking for modular carpentry workshops.
         </p>
@@ -486,11 +490,12 @@ export default function CarpenterSplash({
       {/* ============================================================
           BOTTOM PULSING ENTRY PROMPT
          ============================================================ */}
-      <div className="relative z-10 flex flex-col items-center gap-2 pb-2">
-        <div className="px-5 py-2.5 rounded-xl border border-[#FACC15]/60 bg-[#FACC15]/10 hover:bg-[#FACC15] text-[#FACC15] hover:text-zinc-950 font-mono text-xs sm:text-sm font-bold tracking-[0.18em] uppercase transition-all duration-200 animate-pulse">
-          [ CLICK ANYWHERE TO ENTER WORKSHOP ]
+      <div className="relative z-10 flex flex-col items-center gap-2 pb-2 w-full px-2">
+        <div className="px-4 sm:px-5 py-2.5 rounded-xl border border-[#FACC15]/60 bg-[#FACC15]/10 hover:bg-[#FACC15] text-[#FACC15] hover:text-zinc-950 font-mono text-[11px] sm:text-sm font-bold tracking-[0.12em] sm:tracking-[0.18em] uppercase text-center transition-all duration-200 animate-pulse">
+          <span className="lg:hidden">[ TAP ANYWHERE TO ENTER WORKSHOP ]</span>
+          <span className="hidden lg:inline">[ CLICK ANYWHERE TO ENTER WORKSHOP ]</span>
         </div>
-        <span className="text-[11px] font-mono text-zinc-500">
+        <span className="hidden lg:inline text-[11px] font-mono text-zinc-500">
           Or press any key to launch shop-floor coordinator
         </span>
       </div>

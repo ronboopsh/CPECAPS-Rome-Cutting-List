@@ -22,14 +22,46 @@ function parseCornerSpec(cornerStr = '') {
   const lower = raw.toLowerCase()
 
   let edgeBandCount = 0
-  if (lower.includes('edge 4') || lower.includes('4x') || lower.includes('all edge')) {
+  let bandBottom = false
+  let bandTop = false
+  let bandLeft = false
+  let bandRight = false
+
+  const longMatch = lower.match(/\b([12])\s*l\b/)
+  const widthMatch = lower.match(/\b([12])\s*w\b/)
+
+  if (
+    lower.includes('edge 4') ||
+    lower.includes('4x') ||
+    lower.includes('all edge') ||
+    lower.includes('all side') ||
+    lower === 'all'
+  ) {
     edgeBandCount = 4
+    bandBottom = true
+    bandTop = true
+    bandLeft = true
+    bandRight = true
+  } else if (longMatch || widthMatch) {
+    const longCount = longMatch ? Number(longMatch[1]) : 0
+    const widthCount = widthMatch ? Number(widthMatch[1]) : 0
+    bandBottom = longCount >= 1
+    bandTop = longCount >= 2
+    bandLeft = widthCount >= 1
+    bandRight = widthCount >= 2
+    edgeBandCount = Math.min(4, longCount + widthCount)
   } else if (lower.includes('edge 3') || lower.includes('3x')) {
     edgeBandCount = 3
+    bandBottom = true
+    bandTop = true
+    bandLeft = true
   } else if (lower.includes('edge 2') || lower.includes('2x')) {
     edgeBandCount = 2
+    bandBottom = true
+    bandTop = true
   } else if (lower.includes('edge 1') || lower.includes('1x') || lower.includes('edge')) {
     edgeBandCount = 1
+    bandBottom = true
   }
 
   const hasNotch = lower.includes('notch') || lower.includes('cutout')
@@ -38,7 +70,17 @@ function parseCornerSpec(cornerStr = '') {
   const isCustom =
     !edgeBandCount && !hasNotch && !hasChamfer && lower !== '' && lower !== 'none'
 
-  return { raw, edgeBandCount, hasNotch, hasChamfer, isCustom }
+  return {
+    raw,
+    edgeBandCount,
+    bandBottom,
+    bandTop,
+    bandLeft,
+    bandRight,
+    hasNotch,
+    hasChamfer,
+    isCustom,
+  }
 }
 
 function formatArea(lMm, wMm, unit) {
@@ -123,15 +165,23 @@ export default function PartBlueprintInspector({ selectedPart, unit = 'mm' }) {
     (isOrnament ? 'Solid Wood / Custom' : '18mm Marine Plywood')
 
   return (
-    <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-gray-200 dark:border-zinc-800 shadow-sm p-3 flex flex-col flex-1 min-h-0 transition-colors">
+    <div className="bg-white dark:bg-[#14171F] rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm p-3 flex flex-col flex-1 min-h-0 transition-colors">
       {/* Clean Header Bar */}
-      <div className="flex items-center gap-2 mb-2 shrink-0">
-        <div className="w-6 h-6 rounded-md bg-[#111827] dark:bg-zinc-800 flex items-center justify-center border border-transparent dark:border-zinc-700 shrink-0">
-          <Ruler className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
+      <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-6 h-6 rounded-md bg-[#111827] dark:bg-zinc-800 flex items-center justify-center border border-transparent dark:border-zinc-700 shrink-0">
+            <Ruler className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
+          </div>
+          <h2 className="text-[14px] font-bold text-zinc-900 dark:text-zinc-100 truncate">
+            2D Part Blueprint
+          </h2>
         </div>
-        <h2 className="text-[14px] font-bold text-zinc-900 dark:text-zinc-100 truncate">
-          2D Part Blueprint
-        </h2>
+        {selectedPart && displayName && (
+          <span className="text-[10.5px] font-mono font-bold text-zinc-600 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 px-2 py-0.5 rounded-md truncate max-w-[160px] shrink-0">
+            {selectedPart.num ? `${selectedPart.num} ` : ''}
+            {displayName}
+          </span>
+        )}
       </div>
 
       {/* Blueprint Canvas Container */}
@@ -180,7 +230,7 @@ export default function PartBlueprintInspector({ selectedPart, unit = 'mm' }) {
       ) : (
         <div className="flex flex-col flex-1 min-h-0 gap-2">
           {/* Enlarged Live 2D Orthographic SVG Canvas */}
-          <div className="relative flex-1 min-h-[190px] max-h-[216px] rounded-xl border border-gray-200 dark:border-zinc-800 bg-[#F8F7F2] dark:bg-[#0B0D11] overflow-hidden flex items-center justify-center transition-colors">
+          <div className="relative flex-1 h-[216px] sm:h-[250px] lg:h-auto lg:min-h-[190px] lg:max-h-[216px] rounded-xl border border-gray-200 dark:border-zinc-800 bg-[#F8F7F2] dark:bg-[#0B0D11] overflow-hidden flex items-center justify-center transition-colors">
             {/* Full-bleed background drafting grid */}
             <svg
               className="absolute inset-0 w-full h-full pointer-events-none"
@@ -229,7 +279,7 @@ export default function PartBlueprintInspector({ selectedPart, unit = 'mm' }) {
             <svg
               viewBox={`0 0 ${VB_W} ${VB_H}`}
               preserveAspectRatio="xMidYMid meet"
-              className="relative z-10 w-full h-full block select-none"
+              className="relative z-10 w-full h-full max-h-[214px] sm:max-h-[248px] lg:max-h-[214px] block select-none"
               role="img"
               aria-label={`2D blueprint for ${displayName}: ${fmtL} by ${fmtW} by ${fmtH}`}
             >
@@ -425,16 +475,18 @@ export default function PartBlueprintInspector({ selectedPart, unit = 'mm' }) {
               {/* EDGE-BANDING HIGHLIGHT LINES (Bold #FACC15 Safety Yellow) */}
               {!isOrnament && cornerSpec.edgeBandCount >= 1 && (
                 <g>
-                  <line
-                    x1={rectX}
-                    y1={rectY + rectH}
-                    x2={rectX + rectW}
-                    y2={rectY + rectH}
-                    stroke="#FACC15"
-                    strokeWidth="4.5"
-                    strokeLinecap="square"
-                  />
-                  {cornerSpec.edgeBandCount >= 2 && (
+                  {cornerSpec.bandBottom && (
+                    <line
+                      x1={rectX}
+                      y1={rectY + rectH}
+                      x2={rectX + rectW}
+                      y2={rectY + rectH}
+                      stroke="#FACC15"
+                      strokeWidth="4.5"
+                      strokeLinecap="square"
+                    />
+                  )}
+                  {cornerSpec.bandTop && (
                     <line
                       x1={rectX}
                       y1={rectY}
@@ -449,7 +501,7 @@ export default function PartBlueprintInspector({ selectedPart, unit = 'mm' }) {
                       strokeLinecap="square"
                     />
                   )}
-                  {cornerSpec.edgeBandCount >= 3 && (
+                  {cornerSpec.bandLeft && (
                     <line
                       x1={rectX}
                       y1={rectY}
@@ -460,7 +512,7 @@ export default function PartBlueprintInspector({ selectedPart, unit = 'mm' }) {
                       strokeLinecap="square"
                     />
                   )}
-                  {cornerSpec.edgeBandCount >= 4 && (
+                  {cornerSpec.bandRight && (
                     <line
                       x1={rectX + rectW}
                       y1={

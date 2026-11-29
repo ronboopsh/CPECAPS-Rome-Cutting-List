@@ -42,12 +42,14 @@ export default function StatusLed({ intervalMs = 10000 }) {
   }, [intervalMs])
 
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs" title={state.title}>
+    <span className="inline-flex items-center gap-1.5 text-xs shrink-0" title={state.title}>
       <span
-        className="inline-block w-2.5 h-2.5 rounded-full"
+        className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
         style={{ background: COLORS[state.overall], boxShadow: `0 0 6px ${COLORS[state.overall]}` }}
       />
-      <span>{state.overall}</span>
+      <span className="hidden sm:inline font-mono text-[11px] font-semibold text-zinc-300">
+        {state.overall}
+      </span>
     </span>
   )
 }

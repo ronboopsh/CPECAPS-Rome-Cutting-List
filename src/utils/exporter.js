@@ -18,6 +18,14 @@ export const MEASUREMENT_UNITS = [
   { value: 'ft', label: 'ft (Feet)' },
 ]
 
+export const UNIT_TO_MM_MULTIPLIER = {
+  mm: 1,
+  cm: 10,
+  m: 1000,
+  in: 25.4,
+  ft: 304.8,
+}
+
 /**
  * Normalizes legacy 'metric'/'imperial' or unit code ('mm', 'cm', 'm', 'in', 'ft') into a canonical unit symbol.
  */
@@ -26,6 +34,43 @@ export function normalizeUnitCode(unit = 'mm') {
   if (unit === 'imperial') return 'in'
   if (['mm', 'cm', 'm', 'in', 'ft'].includes(unit)) return unit
   return 'mm'
+}
+
+/**
+ * Converts a numeric dimension from the active carpentry measurement unit back into
+ * canonical millimeters (mm), cleanly rounded to 0.1 mm.
+ */
+export function convertUnitToMm(value, unit = 'mm') {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return NaN
+  const code = normalizeUnitCode(unit)
+  const multiplier = UNIT_TO_MM_MULTIPLIER[code] ?? 1
+  return Math.round(num * multiplier * 10) / 10
+}
+
+/**
+ * Converts a canonical millimeter (mm) dimension into a clean editable numeric string
+ * in the requested carpentry measurement unit.
+ */
+export function convertMmToUnitInput(mmValue, unit = 'mm') {
+  const num = Number(mmValue)
+  if (!Number.isFinite(num)) return ''
+  const code = normalizeUnitCode(unit)
+  const multiplier = UNIT_TO_MM_MULTIPLIER[code] ?? 1
+  const val = num / multiplier
+  switch (code) {
+    case 'cm':
+      return String(Number(val.toFixed(2)))
+    case 'm':
+      return String(Number(val.toFixed(3)))
+    case 'in':
+      return String(Number(val.toFixed(2)))
+    case 'ft':
+      return String(Number(val.toFixed(3)))
+    case 'mm':
+    default:
+      return String(Number(val.toFixed(1)))
+  }
 }
 
 /**

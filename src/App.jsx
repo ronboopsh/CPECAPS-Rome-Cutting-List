@@ -1,5 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Box, Minimize2, FileText } from 'lucide-react'
+import {
+  Box,
+  Minimize2,
+  Maximize2,
+  FileText,
+  FolderUp,
+  ListChecks,
+  CheckCircle2,
+  Pencil,
+} from 'lucide-react'
 import Header from './components/Header'
 import SplashScreen from './components/SplashScreen'
 import UploadCard from './components/UploadCard'
@@ -7,8 +16,11 @@ import CabinetWireframe from './components/CabinetWireframe'
 import CuttingListTable from './components/CuttingListTable'
 import ProjectSidebar from './components/ProjectSidebar'
 import PartBlueprintInspector from './components/PartBlueprintInspector'
+import MobileBlueprintDrawer from './components/MobileBlueprintDrawer'
+import MobilePartEditorSheet from './components/MobilePartEditorSheet'
 import OcrReviewModal, { DEFAULT_OCR_EXTRACTED_ROWS } from './components/OcrReviewModal'
 import HelpGuideModal from './components/HelpGuideModal'
+import useIsMobile from './hooks/useIsMobile'
 import {
   PROJECT_SCHEDULES,
   getRawSelectedParts,
@@ -20,6 +32,7 @@ import {
   MEASUREMENT_UNITS,
   normalizeUnitCode,
   formatDimensionByUnit,
+  convertUnitToMm,
   exportToExcelXlsx,
   exportToPDF,
 } from './utils/exporter'
@@ -41,6 +54,15 @@ export const PREFER_CUSTOM_LOGO_PNG = false
 const INITIAL_SELECTED_JOBS = ['Job #1', 'Job #2']
 
 export default function App() {
+  // Responsive breakpoint hook: true on `< 1024px` (mobile/tablet), false on desktop
+  const isMobile = useIsMobile()
+
+  // Adaptive Mobile & Tablet Navigation + Shop-Floor State
+  const [mobileTab, setMobileTab] = useState('jobs') // 'jobs' | 'cutlist' | 'inspect'
+  const [cutPartIds, setCutPartIds] = useState({})
+  const [mobileBlueprintPartId, setMobileBlueprintPartId] = useState(null)
+  const [mobileEditPart, setMobileEditPart] = useState(null)
+
   // Interactive Carpenter Home / Splash Screen state
   const [showHomeScreen, setShowHomeScreen] = useState(true)
   // Interactive "How It Works" Help Guide overlay modal state
@@ -92,10 +114,6 @@ export default function App() {
   // Cutting list state (trimmed down: starts empty until user selects/consolidates/adds/uploads)
   const [parts, setParts] = useState([])
   const [selectedId, setSelectedId] = useState(null)
-
-  // Inline edit state
-  const [editingId, setEditingId] = useState(null)
-  const [editDraft, setEditDraft] = useState(null)
 
   // Dual Upload Card state: 'cad' | 'ocr'
   const [uploadMode, setUploadMode] = useState('cad')
@@ -479,6 +497,9 @@ export default function App() {
     }
 
     setUploadedFile(file.name)
+    if (isMobile) {
+      setMobileTab('cutlist')
+    }
     triggerToast(`Created & selected ${shortLabel} from "${file.name}"`)
 
     // Snapshot 3D mesh bytes into an in-memory Blob URL so switching back to this
@@ -685,6 +706,9 @@ export default function App() {
     setAggregationStats(null)
     setIsDesignExpanded(false)
     setIsOcrModalOpen(false)
+    if (isMobile) {
+      setMobileTab('cutlist')
+    }
     triggerToast(`Created ${shortLabel} with ${taggedParts.length} verified OCR rows`)
   }
 
@@ -853,7 +877,6 @@ export default function App() {
 
   // Cutting list row actions
   const handleRowClick = (id) => {
-    if (editingId === id) return
     const clickedRow = parts.find((p) => p.id === id)
     if (clickedRow?.source_jobs?.[0] && projects[clickedRow.source_jobs[0]]) {
       setActiveProjectId(clickedRow.source_jobs[0])
@@ -861,44 +884,145 @@ export default function App() {
     setSelectedId((prev) => (prev === id ? null : id))
   }
 
-  const startEditing = (e, item) => {
-    e.stopPropagation()
-    setEditingId(item.id)
-    setEditDraft({ ...item, qty: item.qty || 1 })
+  const handleSelectPart = (id) => {
+    const targetRow = parts.find((p) => p.id === id)
+    if (targetRow?.source_jobs?.[0] && projects[targetRow.source_jobs[0]]) {
+      setActiveProjectId(targetRow.source_jobs[0])
+    }
+    setSelectedId(id)
   }
 
-  const saveEdit = (e) => {
-    e.stopPropagation()
-    if (!editDraft) return
+  const handleUpdatePart = (partId, updatedFields) => {
+    if (partId == null || !updatedFields) return
+    const activeUnitCode = normalizeUnitCode(updatedFields.unit || unit)
+    const targetRow = parts.find((p) => p.id === partId)
+    if (!targetRow) return
+
+    const cleanPart = String(updatedFields.part ?? targetRow.part ?? '').trim()
+    const cleanQty = Math.max(1, Math.round(Number(updatedFields.qty)))
+    const lMm = convertUnitToMm(updatedFields.l, activeUnitCode)
+    const wMm = convertUnitToMm(updatedFields.w, activeUnitCode)
+    const hMm = convertUnitToMm(updatedFields.h, activeUnitCode)
+
+    if (
+      !cleanPart ||
+      !Number.isInteger(cleanQty) ||
+      cleanQty < 1 ||
+      !Number.isFinite(lMm) ||
+      lMm <= 0 ||
+      !Number.isFinite(wMm) ||
+      wMm <= 0 ||
+      !Number.isFinite(hMm) ||
+      hMm <= 0
+    ) {
+      return
+    }
+
+    const cleanCorner = String(updatedFields.corner ?? '').trim() || 'None'
+    const cleanMaterial =
+      String(updatedFields.material ?? '').trim() ||
+      (targetRow.isOrnament ? 'Solid Wood / Custom' : '18mm Marine Plywood')
+
+    const applyUpdate = (item) => ({
+      ...item,
+      part: cleanPart,
+      part_name: cleanPart,
+      qty: cleanQty,
+      quantity: cleanQty,
+      l: lMm,
+      length: lMm,
+      w: wMm,
+      width: wMm,
+      h: hMm,
+      thickness: hMm,
+      corner: cleanCorner,
+      corner_cut: cleanCorner,
+      edgeband: cleanCorner,
+      material: cleanMaterial,
+      isManuallyEdited: true,
+    })
+
     setParts((prev) =>
-      prev.map((item) =>
-        item.id === editingId
-          ? {
-              ...editDraft,
-              qty: Math.max(1, Number(editDraft.qty) || 1),
-              l: Number(editDraft.l) || 0,
-              w: Number(editDraft.w) || 0,
-              h: Number(editDraft.h) || 0,
-            }
-          : item
-      )
+      prev.map((item) => (item.id === partId ? applyUpdate(item) : item))
     )
-    setEditingId(null)
-    setEditDraft(null)
-    triggerToast(`Updated ${editDraft.num} (${editDraft.part})`)
-  }
 
-  const cancelEdit = (e) => {
-    e.stopPropagation()
-    setEditingId(null)
-    setEditDraft(null)
+    // Sync non-consolidated single-job edits back into `projects` so job toggling preserves edits
+    const isMergedRow =
+      Boolean(targetRow.consolidated) ||
+      (Array.isArray(targetRow.mergedItems) && targetRow.mergedItems.length > 1)
+    if (!isMergedRow) {
+      setProjects((prevProjects) => {
+        let changed = false
+        const nextProjects = { ...prevProjects }
+        for (const [jobId, proj] of Object.entries(prevProjects)) {
+          if (!Array.isArray(proj?.parts)) continue
+          if (proj.parts.some((p) => p.id === partId)) {
+            changed = true
+            nextProjects[jobId] = {
+              ...proj,
+              parts: proj.parts.map((p) => (p.id === partId ? applyUpdate(p) : p)),
+            }
+          }
+        }
+        return changed ? nextProjects : prevProjects
+      })
+    }
+
+    setSelectedId(partId)
+    triggerToast(`Updated ${targetRow.num || ''} (${cleanPart})`.trim())
   }
 
   const deleteRow = (e, item) => {
     e.stopPropagation()
     setParts((prev) => prev.filter((p) => p.id !== item.id))
     if (selectedId === item.id) setSelectedId(null)
+    if (mobileBlueprintPartId === item.id) setMobileBlueprintPartId(null)
+    if (mobileEditPart?.id === item.id) setMobileEditPart(null)
+    setCutPartIds((prev) => {
+      if (!prev[item.id]) return prev
+      const next = { ...prev }
+      delete next[item.id]
+      return next
+    })
     triggerToast(`Removed ${item.num} ${item.part}`)
+  }
+
+  // Mobile shop-floor helpers ("Mark as Cut", Tap-to-Inspect drawer, Open in 3D)
+  const handleToggleCutPart = (partId) => {
+    setCutPartIds((prev) => {
+      const next = { ...prev }
+      if (next[partId]) {
+        delete next[partId]
+      } else {
+        next[partId] = true
+      }
+      return next
+    })
+  }
+
+  const handleResetCutProgress = () => {
+    setCutPartIds({})
+    triggerToast('Reset all cut checkmarks')
+  }
+
+  const handleMobileInspectPart = (partId) => {
+    handleSelectPart(partId)
+    setMobileBlueprintPartId(partId)
+  }
+
+  const handleMobileOpenIn3D = (part) => {
+    if (part?.id != null) {
+      handleSelectPart(part.id)
+    }
+    setMobileBlueprintPartId(null)
+    setMobileTab('inspect')
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    setTimeout(() => {
+      setZoom(1)
+      setFocusTrigger((c) => c + 1)
+    }, 120)
   }
 
   const handleAddPart = () => {
@@ -925,6 +1049,10 @@ export default function App() {
 
   const selectedPartIndex = parts.findIndex((p) => p.id === selectedId)
   const selectedPartObj = selectedPartIndex >= 0 ? parts[selectedPartIndex] : null
+  const mobileBlueprintPart =
+    mobileBlueprintPartId != null
+      ? parts.find((p) => p.id === mobileBlueprintPartId) || null
+      : null
   const totalPiecesCount = parts.reduce((acc, p) => acc + (Number(p.qty) || 1), 0)
 
   // Resolve the currently active project for per-project 3D viewport synchronization
@@ -935,6 +1063,20 @@ export default function App() {
   const isOcrActiveProject =
     activeProject?.sourceType === 'ocr' || activeProject?.has3dModel === false
   const isFullscreen3d = isDesignExpanded && !isOcrActiveProject
+  const needsBackground3dExtraction =
+    isMobile &&
+    mobileTab !== 'inspect' &&
+    !isOcrActiveProject &&
+    Boolean(activeProject?.modelUrl || activeProject?.modelFile) &&
+    activeProject?.partsExtracted === false
+
+  // Close mobile drawers if switching back to desktop breakpoint
+  useEffect(() => {
+    if (!isMobile) {
+      setMobileBlueprintPartId(null)
+      setMobileEditPart(null)
+    }
+  }, [isMobile])
 
   return (
     <div className="min-h-screen bg-[#F3F4F6] dark:bg-[#0B0D11] text-zinc-900 dark:text-zinc-100 flex flex-col select-none transition-colors">
@@ -963,9 +1105,427 @@ export default function App() {
       />
 
       {/* ============================================================
-          THREE-COLUMN MAIN DASHBOARD
-          Left: Input + Projects | Center: Expanded Cutting List | Right: 3D Preview + 2D Blueprint
+          ADAPTIVE LAYOUT:
+          - Mobile & Tablet (< 1024px): 3-Tab Shop-Floor Shell + Bottom Nav
+          - Desktop (>= 1024px): Unchanged 3-Column Workstation
          ============================================================ */}
+      {isMobile ? (
+        <>
+          <div className="w-full flex-1 flex flex-col pb-[calc(60px+env(safe-area-inset-bottom))] min-w-0">
+            {/* TAB 1: JOBS & UPLOAD (Active by default — equal-height stacked widgets filling viewport) */}
+            {mobileTab === 'jobs' && (
+              <div className="p-3 flex-1 flex flex-col gap-3 max-w-2xl w-full mx-auto min-h-[calc(100dvh-108px)]">
+                <div className="flex-1 flex flex-col min-h-0">
+                  <UploadCard
+                    uploadMode={uploadMode}
+                    onSetUploadMode={setUploadMode}
+                    isDragging={isDragging}
+                    onSetIsDragging={setIsDragging}
+                    uploadedFile={uploadedFile}
+                    cadInputRef={cadInputRef}
+                    ocrInputRef={ocrInputRef}
+                    onFileReceive={handleFileReceive}
+                    onModelUpload={handleModelUpload}
+                    onDrop={handleDrop}
+                    onTriggerSampleOcr={() =>
+                      triggerOcrIntake(null, 'galvez_shop_sheet_scan.jpg')
+                    }
+                    isOcrLoading={isOcrLoading}
+                    ocrError={ocrError}
+                  />
+                </div>
+
+                <div className="flex-1 flex flex-col min-h-0">
+                  <ProjectSidebar
+                    projects={projects}
+                    selectedJobs={selectedJobs}
+                    activeProjectId={activeProjectId}
+                    onToggleJob={handleToggleJob}
+                    isConsolidated={isConsolidated}
+                    canUnmerge={canUnmerge}
+                    aggregationStats={aggregationStats}
+                    onConsolidateJobs={handleConsolidateJobs}
+                    onUnmergePanels={handleUnmergePanels}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: CUT LIST (Card-Based + Mark as Cut) */}
+            {mobileTab === 'cutlist' && (
+              <div className="flex-1 flex flex-col min-w-0 max-w-3xl w-full mx-auto">
+                <CuttingListTable
+                  isMobile
+                  parts={parts}
+                  totalPiecesCount={totalPiecesCount}
+                  activeProjectLabel={activeProject?.shortLabel || activeProject?.id}
+                  selectedJobsCount={selectedJobs.length}
+                  isConsolidated={isConsolidated}
+                  isRipSorted={isRipSorted}
+                  unit={unit}
+                  onSetUnit={setUnit}
+                  selectedId={selectedId}
+                  formatDim={formatDim}
+                  onRowClick={handleRowClick}
+                  onSelectPart={handleSelectPart}
+                  onUpdatePart={handleUpdatePart}
+                  onDeletePart={deleteRow}
+                  onExportCsv={handleExportCsv}
+                  onExportPdf={handleExportPdf}
+                  cutPartIds={cutPartIds}
+                  onToggleCutPart={handleToggleCutPart}
+                  onResetCutProgress={handleResetCutProgress}
+                  onMobileInspectPart={handleMobileInspectPart}
+                  onMobileEditPart={(row) => {
+                    handleSelectPart(row.id)
+                    setMobileEditPart(row)
+                  }}
+                />
+              </div>
+            )}
+
+            {/* TAB 3: INSPECT (Vertically Stacked 3D Preview + 2D Blueprint Widgets) */}
+            {mobileTab === 'inspect' && (
+              <div className="px-3 pt-2.5 pb-4 flex-1 flex flex-col gap-3 max-w-3xl w-full mx-auto min-w-0">
+                {/* Pinned Compact Part Selector + Unit + Yellow Pencil Edit Bar */}
+                {parts.length > 0 && (
+                  <div className="sticky top-0 z-20 -mx-3 px-3 pt-0.5 pb-1.5 bg-[#F3F4F6]/95 dark:bg-[#0B0D11]/95 backdrop-blur-xs">
+                    <div className="flex items-center gap-2 bg-white dark:bg-[#14171F] rounded-xl border border-zinc-200 dark:border-zinc-800 px-2.5 py-2 shadow-xs">
+                      <select
+                        aria-label="Inspect selected part"
+                        value={selectedId ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value
+                          if (!raw) {
+                            setSelectedId(null)
+                            return
+                          }
+                          const matched = parts.find((p) => String(p.id) === raw)
+                          if (matched) handleSelectPart(matched.id)
+                        }}
+                        className="flex-1 min-w-0 text-xs font-bold bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 rounded-lg px-2.5 py-1.5 min-h-[36px] focus:outline-none focus:border-[#FACC15]"
+                      >
+                        <option value="">
+                          All Cabinet Panels ({activeProject?.shortLabel || activeProject?.id})
+                        </option>
+                        {parts.map((p) => (
+                          <option key={p.id} value={String(p.id)}>
+                            {p.num} {p.part} ({formatDim(p.l)}×{formatDim(p.w)} {normalizeUnitCode(unit)})
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        aria-label="Inspect measurement unit"
+                        value={normalizeUnitCode(unit)}
+                        onChange={(e) => setUnit(e.target.value)}
+                        className="px-2 py-1.5 min-h-[36px] text-xs font-mono font-extrabold text-zinc-900 dark:text-[#FACC15] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg focus:outline-none focus:border-[#EAB308] shrink-0"
+                      >
+                        {MEASUREMENT_UNITS.map((u) => (
+                          <option key={u.value} value={u.value}>
+                            {u.value}
+                          </option>
+                        ))}
+                      </select>
+
+                      {selectedPartObj && (
+                        <button
+                          type="button"
+                          onClick={() => setMobileEditPart(selectedPartObj)}
+                          title="Edit selected part"
+                          aria-label="Edit selected part"
+                          className="min-w-[36px] min-h-[36px] rounded-lg bg-[#FACC15] text-zinc-950 hover:bg-[#EAB308] active:bg-[#CA8A04] border border-[#EAB308] flex items-center justify-center shrink-0 transition-colors"
+                        >
+                          <Pencil className="w-3.5 h-3.5 stroke-[2.4]" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Stacked 3D Preview + 2D Part Blueprint */}
+                <div className="flex flex-col gap-3 pb-4 min-w-0">
+                  {/* TOP WIDGET: 3D Preview Card (or Slim OCR Notice Banner when OCR project) */}
+                  {isOcrActiveProject ? (
+                    <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#14171F] px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-2xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-md bg-[#111827] dark:bg-zinc-800 flex items-center justify-center shrink-0">
+                          <FileText className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
+                        </div>
+                        <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-200 truncate">
+                          OCR Scan Project — 2D Blueprint Only (No 3D Mesh)
+                        </span>
+                      </div>
+                      {activeProject?.client && (
+                        <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 font-mono text-[10px] font-bold text-zinc-600 dark:text-[#FACC15] truncate max-w-[140px] shrink-0">
+                          {activeProject.client}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={
+                        isFullscreen3d
+                          ? 'fixed inset-0 z-[70] h-[100dvh] w-screen rounded-none bg-[#111827] flex flex-col'
+                          : 'bg-white dark:bg-[#14171F] rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm p-3 flex flex-col transition-colors'
+                      }
+                    >
+                      {/* Slim Card Header Bar (Non-Canvas Touch Scroll Handle + Fullscreen Shortcut) */}
+                      <div
+                        className={
+                          isFullscreen3d
+                            ? 'flex items-center justify-between gap-2 px-3.5 py-2.5 bg-[#18181B] border-b border-zinc-800 shrink-0'
+                            : 'flex items-center justify-between gap-2 mb-2 shrink-0'
+                        }
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-6 h-6 rounded-md bg-[#111827] dark:bg-zinc-800 flex items-center justify-center border border-transparent dark:border-zinc-700 shrink-0">
+                            <Box className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
+                          </div>
+                          <h2
+                            className={`text-[13.5px] font-bold truncate ${
+                              isFullscreen3d
+                                ? 'text-white'
+                                : 'text-zinc-900 dark:text-zinc-100'
+                            }`}
+                          >
+                            {isFullscreen3d
+                              ? `3D Preview — ${activeProject?.shortLabel || activeProject?.id}`
+                              : '3D Preview'}
+                          </h2>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {selectedPartObj ? (
+                            <span className="text-[10.5px] font-mono font-extrabold text-zinc-950 bg-[#FACC15] border border-[#EAB308] px-2 py-0.5 rounded-md truncate max-w-[145px]">
+                              {selectedPartObj.num} {selectedPartObj.part}
+                            </span>
+                          ) : (
+                            <span className="text-[10.5px] font-semibold text-zinc-500 dark:text-zinc-400 truncate max-w-[125px]">
+                              {activeProject?.shortLabel || activeProject?.id}
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setIsDesignExpanded((prev) => !prev)}
+                            title={isFullscreen3d ? 'Exit Fullscreen' : 'Fullscreen 3D'}
+                            aria-label={isFullscreen3d ? 'Exit Fullscreen 3D Viewer' : 'Open Fullscreen 3D Viewer'}
+                            className={
+                              isFullscreen3d
+                                ? 'p-1.5 rounded-lg text-zinc-200 hover:bg-[#FACC15] hover:text-zinc-950 transition-colors'
+                                : 'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-bold text-zinc-700 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 hover:bg-[#FACC15] hover:text-zinc-950 border border-zinc-200 dark:border-zinc-700 transition-colors'
+                            }
+                          >
+                            {isFullscreen3d ? (
+                              <Minimize2 className="w-4 h-4" />
+                            ) : (
+                              <>
+                                <Maximize2 className="w-3 h-3" />
+                                <span className="hidden min-[380px]:inline">Fullscreen</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 3D WebGL Viewport Container */}
+                      <div
+                        className={
+                          isFullscreen3d
+                            ? 'flex-1 min-h-0 w-full bg-[#111827] relative overflow-hidden touch-none'
+                            : 'h-[270px] sm:h-[320px] w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-[#111827] relative overflow-hidden touch-none'
+                        }
+                      >
+                        <div className="absolute inset-0 w-full h-full">
+                          <CabinetWireframe
+                            ref={wireframeRef}
+                            activeProjectId={activeProjectId}
+                            unit={unit}
+                            zoom={zoom}
+                            rotation={rotation}
+                            selectedPart={selectedPartObj}
+                            selectedPartIndex={selectedPartIndex}
+                            selectedPartName={selectedPartObj?.part || ''}
+                            parts={parts}
+                            presetType={activeProject?.presetType || 'kitchen'}
+                            modelFile={activeProject?.modelFile || null}
+                            modelUrl={activeProject?.modelUrl || null}
+                            focusTrigger={focusTrigger}
+                            resetTrigger={resetTrigger}
+                            isExploded={isExploded}
+                            isExpanded={isFullscreen3d}
+                            onToggleExplode={(nextState) => {
+                              setIsExploded(nextState)
+                              const code = normalizeUnitCode(unit)
+                              triggerToast(
+                                nextState
+                                  ? `Exploded 3D cabinet assembly (${formatDim(120)} ${code} displacement)`
+                                  : 'Restored assembled 3D cabinet view'
+                              )
+                            }}
+                            onFocusCamera={() => {
+                              setZoom(1)
+                              setFocusTrigger((c) => c + 1)
+                              triggerToast(
+                                selectedPartObj
+                                  ? `Focused 3D camera on ${selectedPartObj.num} ${selectedPartObj.part}`
+                                  : 'Focused 3D camera on cabinet'
+                              )
+                            }}
+                            onResetCamera={() => {
+                              setZoom(1)
+                              setRotation(0)
+                              setResetTrigger((c) => c + 1)
+                              triggerToast('Reset 3D camera to standard isometric perspective')
+                            }}
+                            onExpandViewer={() => setIsDesignExpanded((prev) => !prev)}
+                            onTriggerToast={triggerToast}
+                            onModelPartsExtracted={handleModelPartsExtracted}
+                            onSelectPart={handle3dSelectPart}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* BOTTOM WIDGET: Live 2D Part Blueprint Card */}
+                  <div className="min-w-0">
+                    <PartBlueprintInspector
+                      selectedPart={selectedPartObj}
+                      unit={unit}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Temporary offscreen 3D extractor when user uploads a .dae/.obj on mobile and auto-lands on Cut List */}
+          {needsBackground3dExtraction && (
+            <div
+              aria-hidden="true"
+              className="fixed -left-[9999px] top-0 w-[320px] h-[240px] opacity-0 pointer-events-none overflow-hidden"
+            >
+              <CabinetWireframe
+                ref={wireframeRef}
+                activeProjectId={activeProjectId}
+                unit={unit}
+                selectedPart={selectedPartObj}
+                selectedPartIndex={selectedPartIndex}
+                selectedPartName={selectedPartObj?.part || ''}
+                parts={parts}
+                presetType={activeProject?.presetType || 'kitchen'}
+                modelFile={activeProject?.modelFile || null}
+                modelUrl={activeProject?.modelUrl || null}
+                onModelPartsExtracted={handleModelPartsExtracted}
+                onSelectPart={handle3dSelectPart}
+              />
+            </div>
+          )}
+
+          {/* Mobile Floating Toast Banner (shown on < md where Header inline toast is hidden) */}
+          {toastMessage && (
+            <div className="md:hidden fixed bottom-[72px] inset-x-3 z-30 flex justify-center pointer-events-none">
+              <div className="inline-flex items-center gap-1.5 max-w-full bg-[#18181B]/95 border border-[#FACC15] text-white px-3 py-1.5 rounded-full text-xs font-semibold shadow-lg">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#FACC15] shrink-0" />
+                <span className="truncate">{toastMessage}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Sticky 3-Tab Bottom Navigation Bar (< 1024px) */}
+          <nav
+            aria-label="Mobile workspace navigation"
+            className="fixed bottom-0 inset-x-0 z-40 pb-[env(safe-area-inset-bottom)] bg-[#18181B] border-t border-zinc-800 shadow-lg"
+          >
+            <div className="grid grid-cols-3 max-w-2xl mx-auto">
+              {[
+                {
+                  id: 'jobs',
+                  label: 'Jobs & Upload',
+                  Icon: FolderUp,
+                },
+                {
+                  id: 'cutlist',
+                  label: 'Cut List',
+                  Icon: ListChecks,
+                  badge: parts.length > 0 ? parts.length : null,
+                },
+                {
+                  id: 'inspect',
+                  label: 'Inspect',
+                  Icon: Box,
+                },
+              ].map(({ id, label, Icon, badge }) => {
+                const isActive = mobileTab === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setMobileTab(id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`relative min-h-[60px] flex flex-col items-center justify-center gap-1 px-2 py-2 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-[#FACC15]'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0 inset-x-4 h-[2px] bg-[#FACC15] rounded-b"
+                      />
+                    )}
+                    <span className="relative inline-flex items-center justify-center">
+                      <Icon className="w-5 h-5 stroke-[2.2]" />
+                      {badge != null && (
+                        <span className="absolute -top-1.5 -right-3.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FACC15] text-zinc-950 font-mono text-[10px] font-black leading-none flex items-center justify-center shadow-xs">
+                          {badge}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`text-[11px] leading-none tracking-tight ${
+                        isActive ? 'font-extrabold text-[#FACC15]' : 'font-semibold'
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </nav>
+
+          {/* Tap-to-Inspect 2D Part Blueprint Slide-Up Drawer */}
+          <MobileBlueprintDrawer
+            isOpen={Boolean(mobileBlueprintPart)}
+            selectedPart={mobileBlueprintPart}
+            unit={unit}
+            isOcrActiveProject={isOcrActiveProject}
+            onClose={() => setMobileBlueprintPartId(null)}
+            onEditPart={(partToEdit) => {
+              setMobileBlueprintPartId(null)
+              setMobileEditPart(partToEdit)
+            }}
+            onOpenIn3D={handleMobileOpenIn3D}
+          />
+
+          {/* Slide-Up Bottom Sheet Row Editor */}
+          <MobilePartEditorSheet
+            part={mobileEditPart}
+            unit={unit}
+            availableMaterials={parts.map((p) => p?.material).filter(Boolean)}
+            onClose={() => setMobileEditPart(null)}
+            onSave={handleUpdatePart}
+          />
+        </>
+      ) : (
+      /* ============================================================
+          THREE-COLUMN MAIN DASHBOARD (Desktop >= 1024px — Unchanged)
+          Left: Input + Projects | Center: Expanded Cutting List | Right: 3D Preview + 2D Blueprint
+         ============================================================ */
       <div className="w-full max-w-[1760px] mx-auto px-4 lg:px-5 py-3 flex-1 flex flex-col">
         <main className="grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)_420px] xl:grid-cols-[330px_minmax(0,1fr)_450px] gap-3.5 flex-1 items-stretch">
           {/* ------------------------------------------------------------
@@ -1019,6 +1579,9 @@ export default function App() {
               selectedId={selectedId}
               formatDim={formatDim}
               onRowClick={handleRowClick}
+              onSelectPart={handleSelectPart}
+              onUpdatePart={handleUpdatePart}
+              onDeletePart={deleteRow}
               onExportCsv={handleExportCsv}
               onExportPdf={handleExportPdf}
             />
@@ -1197,6 +1760,7 @@ export default function App() {
           </section>
         </main>
       </div>
+      )}
 
       {/* ============================================================
           MODULE 2: HUMAN-IN-THE-LOOP OCR VERIFICATION MODAL

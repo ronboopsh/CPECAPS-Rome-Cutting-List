@@ -499,6 +499,7 @@ const FULLSCREEN_WAREHOUSE_TOOLS = [
     shortcut: 'Space',
     tooltip: 'Select (Space): Click on an object to select.',
     hint: 'Click: Select · Drag: Orbit · Right-drag: Pan · Scroll: Zoom',
+    touchHint: 'Tap to select · Drag to orbit · Pinch to zoom',
     Icon: SelectToolIcon,
   },
   {
@@ -507,6 +508,7 @@ const FULLSCREEN_WAREHOUSE_TOOLS = [
     shortcut: 'T',
     tooltip: 'Tape Measure (T): Click two points to measure the distance between them.',
     hint: 'Click two points to measure · Right-drag: Orbit · Esc: Clear',
+    touchHint: 'Tap two points to measure',
     Icon: TapeMeasureToolIcon,
   },
   {
@@ -515,6 +517,7 @@ const FULLSCREEN_WAREHOUSE_TOOLS = [
     shortcut: 'H',
     tooltip: 'Pan (H): Click and drag to move left, right, up, or down.',
     hint: 'Drag to pan view · Right-drag: Orbit · Scroll: Zoom',
+    touchHint: 'Drag to pan view · Pinch to zoom',
     Icon: PanToolIcon,
   },
   {
@@ -523,6 +526,7 @@ const FULLSCREEN_WAREHOUSE_TOOLS = [
     shortcut: 'Ctrl+Shift+E',
     tooltip: 'Zoom Extents (Ctrl+Shift+E): Click the icon to make the whole model visible.',
     hint: '',
+    touchHint: '',
     isAction: true,
     Icon: ZoomExtentsToolIcon,
   },
@@ -1895,55 +1899,14 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       }
     }
 
-    const handlePointerMove = (e) => {
-      const expanded = isExpandedRef.current
-      const tool = activeToolRef.current
-
-      if (expanded && tool === 'measure') {
-        const { hits, rect } = getIntersects(e)
-        if (hits.length > 0) {
-          const snapped = getSnappedHitPoint(hits[0], camera, rect)
-          measureStateRef.current.hover = snapped.point
-          measureStateRef.current.hoverSnap = snapped.snapType
-        } else {
-          measureStateRef.current.hover = null
-          measureStateRef.current.hoverSnap = null
-        }
-        canvas.style.cursor = 'crosshair'
-        setHoveredPanel(null)
-        return
-      }
-
-      if (expanded && tool === 'pan') {
-        canvas.style.cursor = e.buttons === 1 ? 'grabbing' : 'grab'
-        setHoveredPanel(null)
-        return
-      }
-
-      const { hits } = getIntersects(e)
-      if (hits.length > 0) {
-        const hitMesh = hits[0].object
-        canvas.style.cursor = 'pointer'
-        setHoveredPanel({
-          partName: hitMesh.userData.panelRole || hitMesh.userData.partName,
-          dimsMm: hitMesh.userData.dimsMm || null,
-          subPanelsMm: hitMesh.userData.subPanelsMm || null,
-          displayDims: hitMesh.userData.displayDims,
-        })
-      } else {
-        canvas.style.cursor = 'grab'
-        setHoveredPanel(null)
-      }
-    }
-
-    const selectHitMesh = (hitMesh) => {
-      if (!hitMesh || !onSelectPartRef.current) return
+    const findMatchingPartRow = (hitMesh) => {
+      if (!hitMesh) return null
       const hitData = hitMesh.userData
       const hitUuid = hitData?.meshUuid || hitData?.key || hitMesh.uuid
       const currentParts = partsRef.current || []
 
       let matchedRow = null
-      // 1. Map clicked mesh's UUID back to the consolidated or individual part/ornament record (`meshUuids`)
+      // 1. Map mesh's UUID back to the consolidated or individual part/ornament record (`meshUuids`)
       if (hitUuid) {
         matchedRow = currentParts.find(
           (p) =>
@@ -1974,6 +1937,68 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       if (!matchedRow && typeof hitData.partIndex === 'number') {
         matchedRow = currentParts[hitData.partIndex] || null
       }
+      return matchedRow
+    }
+
+    const handlePointerMove = (e) => {
+      const expanded = isExpandedRef.current
+      const tool = activeToolRef.current
+
+      if (expanded && tool === 'measure') {
+        const { hits, rect } = getIntersects(e)
+        if (hits.length > 0) {
+          const snapped = getSnappedHitPoint(hits[0], camera, rect)
+          measureStateRef.current.hover = snapped.point
+          measureStateRef.current.hoverSnap = snapped.snapType
+        } else {
+          measureStateRef.current.hover = null
+          measureStateRef.current.hoverSnap = null
+        }
+        canvas.style.cursor = 'crosshair'
+        setHoveredPanel(null)
+        return
+      }
+
+      if (expanded && tool === 'pan') {
+        canvas.style.cursor = e.buttons === 1 ? 'grabbing' : 'grab'
+        setHoveredPanel(null)
+        return
+      }
+
+      // Touch devices do not hover; avoid leaving a stale hoveredPanel overriding selectedPart
+      if (e.pointerType === 'touch') {
+        setHoveredPanel(null)
+        return
+      }
+
+      const { hits } = getIntersects(e)
+      if (hits.length > 0) {
+        const hitMesh = hits[0].object
+        const liveRow = findMatchingPartRow(hitMesh)
+        canvas.style.cursor = 'pointer'
+        setHoveredPanel({
+          partName:
+            (liveRow?.isManuallyEdited ? liveRow.part : null) ||
+            liveRow?.part ||
+            hitMesh.userData.panelRole ||
+            hitMesh.userData.partName,
+          dimsMm:
+            liveRow && Number(liveRow.l) > 0 && Number(liveRow.w) > 0 && Number(liveRow.h) > 0
+              ? [Number(liveRow.l), Number(liveRow.w), Number(liveRow.h)]
+              : hitMesh.userData.dimsMm || null,
+          subPanelsMm: liveRow?.isManuallyEdited ? null : hitMesh.userData.subPanelsMm || null,
+          displayDims: hitMesh.userData.displayDims,
+        })
+      } else {
+        canvas.style.cursor = 'grab'
+        setHoveredPanel(null)
+      }
+    }
+
+    const selectHitMesh = (hitMesh) => {
+      if (!hitMesh || !onSelectPartRef.current) return
+      const hitData = hitMesh.userData
+      const matchedRow = findMatchingPartRow(hitMesh)
 
       if (matchedRow) {
         onSelectPartRef.current(matchedRow.id, matchedRow)
@@ -2056,9 +2081,14 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       }
     }
 
+    const handlePointerLeave = () => {
+      setHoveredPanel(null)
+    }
+
     canvas.addEventListener('pointerdown', handlePointerDown)
     canvas.addEventListener('pointermove', handlePointerMove)
     canvas.addEventListener('pointerup', handlePointerUp)
+    canvas.addEventListener('pointerleave', handlePointerLeave)
     canvas.addEventListener('dblclick', handleDoubleClick)
 
     const resizeObserver = new ResizeObserver(() => {
@@ -2068,9 +2098,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       rendererRef.current.setSize(w, h)
       cameraRef.current.aspect = w / h
       cameraRef.current.updateProjectionMatrix()
-      if (selectedPartIndexRef.current !== null) {
-        highlightMeshByIndex(selectedPartIndexRef.current)
-      }
+      highlightMeshByIndex(selectedPartIndexRef.current)
     })
     resizeObserver.observe(container)
 
@@ -2203,6 +2231,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       canvas.removeEventListener('pointerdown', handlePointerDown)
       canvas.removeEventListener('pointermove', handlePointerMove)
       canvas.removeEventListener('pointerup', handlePointerUp)
+      canvas.removeEventListener('pointerleave', handlePointerLeave)
       canvas.removeEventListener('dblclick', handleDoubleClick)
       controls.removeEventListener('start', cancelCameraAnimation)
       controls.dispose()
@@ -2325,8 +2354,9 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     buildProceduralPreset(presetType)
   }, [modelUrl, modelFile, presetType])
 
-  // 3. Sync Two-Way Selection Highlighting
+  // 3. Sync Two-Way Selection Highlighting (and clear stale hover preview on selection change)
   useEffect(() => {
+    setHoveredPanel(null)
     highlightMeshByIndex(selectedPartIndex)
   }, [selectedPart, selectedPartIndex, selectedPartName, parts])
 
@@ -2513,7 +2543,9 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
   }, [isExpanded])
 
   const selectedLabel = selectedPart
-    ? isAmbiguousCadName(selectedPart.part || selectedPart.part_name)
+    ? selectedPart.isManuallyEdited
+      ? selectedPart.part || selectedPart.part_name
+      : isAmbiguousCadName(selectedPart.part || selectedPart.part_name)
       ? selectedPart.panelRole || selectedPart.part || selectedPart.part_name
       : selectedPart.part || selectedPart.part_name
     : ''
@@ -2626,7 +2658,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
                 {hoveredToolId === tool.id && (
                   <div
                     role="tooltip"
-                    className="pointer-events-none absolute left-full ml-3 z-30 w-max max-w-[260px] bg-[#1D4074] text-white text-[11.5px] font-semibold leading-snug px-3 py-2 rounded-lg shadow-xl border border-[#2C599D]"
+                    className="hidden lg:block pointer-events-none absolute left-full ml-3 z-30 w-max max-w-[260px] bg-[#1D4074] text-white text-[11.5px] font-semibold leading-snug px-3 py-2 rounded-lg shadow-xl border border-[#2C599D]"
                   >
                     <span
                       className="absolute -left-[6px] top-1/2 -translate-y-1/2 w-0 h-0 border-y-[6px] border-y-transparent border-r-[6px] border-r-[#1D4074]"
@@ -2642,8 +2674,8 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* Top-Left HUD Badge: Active Model & Controls Hint */}
-      <div className="absolute top-2.5 left-2.5 pointer-events-none flex flex-col gap-1 max-w-[52%]">
-        <div className="inline-flex items-center gap-1.5 bg-zinc-900/90 border border-zinc-700 text-zinc-200 px-2 py-1 rounded-md text-[10px] font-semibold shadow-xs max-w-full">
+      <div className="absolute top-2.5 left-2.5 pointer-events-none flex flex-col gap-1 max-w-[46%] sm:max-w-[52%]">
+        <div className="inline-flex items-center gap-1.5 bg-zinc-900/90 border border-zinc-700 text-zinc-200 px-2 py-1 rounded-md text-[11px] sm:text-[10px] font-semibold shadow-xs max-w-full">
           <span className="w-2 h-2 rounded-full bg-[#FACC15] shrink-0 inline-block" />
           <span className="truncate">{modelStatus}</span>
           {explodeProgress > 0.01 && (
@@ -2653,21 +2685,44 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           )}
         </div>
         {isExpanded && (
-          <div className="inline-flex items-center gap-2 text-[10px] text-zinc-300 bg-zinc-950/80 px-2 py-0.5 rounded border border-zinc-800 w-fit">
-            <span className="font-bold text-[#FACC15]">
-              {activeToolMeta.label} ({activeToolMeta.shortcut})
-            </span>
-            <span className="text-zinc-500">·</span>
-            <span>{activeToolMeta.hint}</span>
-          </div>
+          <>
+            {/* Desktop Fullscreen Controls Hint (with keyboard shortcuts) */}
+            <div className="hidden lg:inline-flex items-center gap-2 text-[10px] text-zinc-300 bg-zinc-950/80 px-2 py-0.5 rounded border border-zinc-800 w-fit">
+              <span className="font-bold text-[#FACC15]">
+                {activeToolMeta.label} ({activeToolMeta.shortcut})
+              </span>
+              <span className="text-zinc-500">·</span>
+              <span>{activeToolMeta.hint}</span>
+            </div>
+
+            {/* Mobile/Tablet Touch-Only Active Tool Pill (zero keyboard shortcuts) */}
+            <div className="inline-flex lg:hidden items-center gap-1.5 text-[10px] text-zinc-300 bg-zinc-950/85 px-2 py-0.5 rounded border border-zinc-800 w-fit max-w-full">
+              <span className="font-bold text-[#FACC15] shrink-0">
+                {activeToolMeta.label}
+              </span>
+              {activeToolMeta.touchHint && (
+                <>
+                  <span className="text-zinc-500 shrink-0">·</span>
+                  <span className="truncate">{activeToolMeta.touchHint}</span>
+                </>
+              )}
+            </div>
+          </>
         )}
       </div>
 
       {/* Bottom-Center Compact Tape Measure Readout Bar (Fullscreen when active/locked) */}
       {isExpanded && measurementInfo && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-zinc-950/92 border border-[#FACC15] text-zinc-100 px-2.5 py-1 rounded-lg text-[10.5px] font-mono shadow-lg whitespace-nowrap">
+        <div className="absolute bottom-14 lg:bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-zinc-950/92 border border-[#FACC15] text-zinc-100 px-2.5 py-1 rounded-lg text-[10.5px] font-mono shadow-lg whitespace-nowrap">
           <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#FACC15]">
-            {measurementInfo.locked ? 'Measured' : 'Click 2nd point'}
+            {measurementInfo.locked ? (
+              'Measured'
+            ) : (
+              <>
+                <span className="lg:hidden">Tap 2nd point</span>
+                <span className="hidden lg:inline">Click 2nd point</span>
+              </>
+            )}
           </span>
           {measurementInfo.locked && (
             <>
@@ -2686,14 +2741,15 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
             onClick={clearMeasurement}
             className="ml-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-[#FACC15] text-zinc-200 hover:text-zinc-950 text-[9.5px] font-sans font-bold transition-colors"
           >
-            Clear (Esc)
+            <span className="lg:hidden">Clear</span>
+            <span className="hidden lg:inline">Clear (Esc)</span>
           </button>
         </div>
       )}
 
       {/* Top-Right HUD Dimension Callout for Active/Hovered Part */}
       {(hoveredPanel || selectedPart) && (
-        <div className="absolute top-2.5 right-2.5 pointer-events-none bg-zinc-950/90 border border-[#FACC15] text-zinc-100 px-2 py-1 rounded-lg text-[10.5px] shadow-md max-w-[48%]">
+        <div className="absolute top-2.5 right-2.5 pointer-events-none bg-zinc-950/90 border border-[#FACC15] text-zinc-100 px-2 py-1 rounded-lg text-[11px] sm:text-[10.5px] shadow-md max-w-[46%] sm:max-w-[48%]">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[9px] font-extrabold uppercase tracking-wider text-[#FACC15] truncate">
               {hoveredPanel
@@ -2737,7 +2793,11 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* Bottom-Right Floating Action Capsule (Explode, Focus/Zoom, Reset, Expand/Minimize) */}
-      <div className="absolute bottom-3 right-3 flex items-center gap-2 z-10">
+      <div
+        className={`absolute bottom-3 right-3 flex items-center gap-2 z-10 ${
+          isExpanded ? 'pb-[env(safe-area-inset-bottom)]' : ''
+        }`}
+      >
         <button
           type="button"
           title="Toggle Exploded View"
