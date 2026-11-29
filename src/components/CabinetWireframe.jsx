@@ -10,6 +10,8 @@ import {
   normalizeLoadedCabinetModel,
   computeTightOBBDimensions,
   isAmbiguousCadName,
+  triangulateObjNgons,
+  buildCleanEdgesGeometry,
 } from '../utils/panelClassifier'
 
 /**
@@ -851,14 +853,25 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           mesh.material.transparent = true
           mesh.material.depthWrite = true
         } else if (isUploadedModel) {
-          mesh.material.color.setHex(0xf3f4f6)
-          mesh.material.roughness = 0.4
-          mesh.material.metalness = 0.05
-          mesh.material.emissive.setHex(0x000000)
-          mesh.material.emissiveIntensity = 0
-          mesh.material.opacity = hasAnySelectedMesh ? 0.32 : 1.0
-          mesh.material.transparent = hasAnySelectedMesh
-          mesh.material.depthWrite = !hasAnySelectedMesh
+          if (mesh.userData?.isGlass) {
+            mesh.material.color.setHex(0xdbeafe)
+            mesh.material.roughness = 0.15
+            mesh.material.metalness = 0.1
+            mesh.material.emissive.setHex(0x000000)
+            mesh.material.emissiveIntensity = 0
+            mesh.material.opacity = hasAnySelectedMesh ? 0.16 : 0.32
+            mesh.material.transparent = true
+            mesh.material.depthWrite = false
+          } else {
+            mesh.material.color.setHex(0xf3f4f6)
+            mesh.material.roughness = 0.4
+            mesh.material.metalness = 0.05
+            mesh.material.emissive.setHex(0x000000)
+            mesh.material.emissiveIntensity = 0
+            mesh.material.opacity = hasAnySelectedMesh ? 0.32 : 1.0
+            mesh.material.transparent = hasAnySelectedMesh
+            mesh.material.depthWrite = !hasAnySelectedMesh
+          }
         } else {
           mesh.material.color.setHex(0x1f2937)
           mesh.material.emissive.setHex(0x000000)
@@ -1191,18 +1204,31 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
         return
       }
 
-      child.material = new THREE.MeshStandardMaterial({
-        color: 0xf3f4f6,
-        roughness: 0.4,
-        metalness: 0.05,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-      })
+      child.material = rec.isGlass
+        ? new THREE.MeshStandardMaterial({
+            color: 0xdbeafe,
+            roughness: 0.15,
+            metalness: 0.1,
+            transparent: true,
+            opacity: 0.32,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: 0xf3f4f6,
+            roughness: 0.4,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
+          })
 
-      // Use a 28-degree dihedral angle threshold on EdgesGeometry to suppress coplanar triangulation diagonals
-      const edgesGeo = new THREE.EdgesGeometry(child.geometry, 28)
+      // Welded, deduplicated crease & perimeter outlines (28° threshold) — suppresses coplanar/keyhole diagonals
+      const edgesGeo = buildCleanEdgesGeometry(child.geometry, 28)
       const edgesMat = new THREE.LineBasicMaterial({
         color: 0x1f2937,
         transparent: true,
@@ -1279,8 +1305,8 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
             l: Math.max(2, Math.round(sub.l)),
             w: Math.max(2, Math.round(sub.w)),
             h: Math.max(2, Math.round(sub.h || sortedDims[2])),
-            corner: 'Edge 1x',
-            material: '18mm Marine Plywood',
+            corner: rec.isGlass ? 'None' : 'Edge 1x',
+            material: rec.detectedMaterial || '18mm Marine Plywood',
           })
         })
       } else {
@@ -1304,8 +1330,8 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           l: sortedDims[0],
           w: sortedDims[1],
           h: sortedDims[2],
-          corner: 'Edge 1x',
-          material: '18mm Marine Plywood',
+          corner: rec.isGlass ? 'None' : 'Edge 1x',
+          material: rec.detectedMaterial || '18mm Marine Plywood',
         })
       }
 
@@ -1341,7 +1367,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           polygonOffsetUnits: 1,
         })
 
-        const edgesGeo = new THREE.EdgesGeometry(hwMesh.geometry, 28)
+        const edgesGeo = buildCleanEdgesGeometry(hwMesh.geometry, 28)
         const edgesMat = new THREE.LineBasicMaterial({
           color: 0x1f2937,
           transparent: true,
@@ -1694,7 +1720,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           polygonOffsetFactor: 1,
           polygonOffsetUnits: 1,
         })
-        const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 28)
+        const edgesGeo = buildCleanEdgesGeometry(mesh.geometry, 28)
         const edgesMat = new THREE.LineBasicMaterial({ color: 0x1f2937 })
         const edgeLines = new THREE.LineSegments(edgesGeo, edgesMat)
         edgeLines.userData = { isEdgeOutline: true }
@@ -1736,17 +1762,15 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
         const prepared = prepareLoadedObject(collada?.scene)
         if (prepared) return prepared
       } else if (isObj && mUrl) {
-        const loader = new OBJLoader()
-        const objGroup = await new Promise((resolve, reject) => {
-          loader.load(mUrl, resolve, undefined, reject)
-        })
+        const rawObjText = await fetch(mUrl).then((r) => r.text())
+        const objGroup = new OBJLoader().parse(triangulateObjNgons(rawObjText))
         const prepared = prepareLoadedObject(objGroup)
         if (prepared) return prepared
       } else if (mFile instanceof File && (isDae || isObj)) {
         const text = await mFile.text()
         const loaded = isDae
           ? new ColladaLoader().parse(text, '')?.scene
-          : new OBJLoader().parse(text)
+          : new OBJLoader().parse(triangulateObjNgons(text))
         const prepared = prepareLoadedObject(loaded)
         if (prepared) return prepared
       }
@@ -2358,19 +2382,21 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     }
 
     if (isObj && modelUrl) {
-      const objLoader = new OBJLoader()
-      objLoader.load(
-        modelUrl,
-        (objGroup) => {
+      fetch(modelUrl)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          return res.text()
+        })
+        .then((rawObjText) => {
           if (activeProjectIdRef.current !== expectedProjectId) return
+          const triangulated = triangulateObjNgons(rawObjText)
+          const objGroup = new OBJLoader().parse(triangulated)
           mountLoadedModel(objGroup, fileName)
-        },
-        undefined,
-        () => {
+        })
+        .catch(() => {
           if (activeProjectIdRef.current !== expectedProjectId) return
           buildProceduralPreset(presetType)
-        }
-      )
+        })
       return
     }
 
@@ -2384,7 +2410,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           const collada = new ColladaLoader().parse(text, '')
           if (collada?.scene) mountLoadedModel(collada.scene, fileName)
         } else {
-          const objGroup = new OBJLoader().parse(text)
+          const objGroup = new OBJLoader().parse(triangulateObjNgons(text))
           mountLoadedModel(objGroup, fileName)
         }
       }

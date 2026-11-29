@@ -30,10 +30,12 @@ import * as THREE from 'three'
 export const MIN_VALID_THICKNESS_MM = 2.0
 export const MIN_BOARD_THICKNESS_MM = 6
 export const MAX_BOARD_THICKNESS_MM = 25
+export const MIN_COMPOUND_BOARD_THICKNESS_MM = 4
+export const MAX_COMPOUND_BOARD_THICKNESS_MM = 35
 export const MIN_SHEET_WIDTH_MM = 40
 export const MIN_SHEET_LENGTH_MM = 60
 export const MIN_PANEL_SURFACE_AREA_MM2 = 4000
-export const COMPOUND_CARCASS_MIN_EXTENT_MM = 50
+export const COMPOUND_CARCASS_MIN_EXTENT_MM = 35
 
 const AMBIGUOUS_CAD_NAME_PATTERN =
   /^(group[\s_-]*\d*|component[\s_-]*#?\d*|instance[\s_-]*\d*|mesh[\s_-]*\d*|object[\s_-]*\d*|node[\s_-]*\d*|id\d+|sketchup.*|default.*|unnamed.*|panel[\s_-]*#?\d+|cad[\s_-]*model[\s_-]*panel|material[\s_-]*\d*|geom[\s_-]*\d*)$/i
@@ -216,10 +218,13 @@ export function inspectGeometryCharacteristics(geometry, localUnrotatedDims = nu
       nonOrthogonalTriCount: 0,
       distinctNormalBuckets: 0,
       totalArea: 0,
+      orthogonalArea: 0,
+      orthogonalAreaRatio: 0,
       actualFaceArea: 0,
       boxFaceArea: Math.max(1, width * length),
       faceFillRatio: 1,
       isZeroThickness: true,
+      isCompoundAssembly: false,
       isCurvedOrnament: false,
       isRectilinearBoard: false,
     }
@@ -239,6 +244,7 @@ export function inspectGeometryCharacteristics(geometry, localUnrotatedDims = nu
   let validTriCount = 0
   let nonOrthogonalTriCount = 0
   let totalArea = 0
+  let orthogonalArea = 0
   const axisAreas = { XPos: 0, XNeg: 0, YPos: 0, YNeg: 0, ZPos: 0, ZNeg: 0 }
   const normalSignatures = new Set()
 
@@ -283,19 +289,24 @@ export function inspectGeometryCharacteristics(geometry, localUnrotatedDims = nu
     const qnz = Math.round(az * 5)
     normalSignatures.add(`${qnx},${qny},${qnz}`)
 
-    if (maxAxisComp < 0.96) {
+    if (maxAxisComp <= 0.95) {
       if (!isDuplicateDoubleSide) {
         nonOrthogonalTriCount += 1
       }
-    } else if (ax >= ay && ax >= az) {
-      if (normal.x >= 0) axisAreas.XPos += area
-      else axisAreas.XNeg += area
-    } else if (ay >= ax && ay >= az) {
-      if (normal.y >= 0) axisAreas.YPos += area
-      else axisAreas.YNeg += area
     } else {
-      if (normal.z >= 0) axisAreas.ZPos += area
-      else axisAreas.ZNeg += area
+      if (!isDuplicateDoubleSide) {
+        orthogonalArea += area
+      }
+      if (ax >= ay && ax >= az) {
+        if (normal.x >= 0) axisAreas.XPos += area
+        else axisAreas.XNeg += area
+      } else if (ay >= ax && ay >= az) {
+        if (normal.y >= 0) axisAreas.YPos += area
+        else axisAreas.YNeg += area
+      } else {
+        if (normal.z >= 0) axisAreas.ZPos += area
+        else axisAreas.ZNeg += area
+      }
     }
   }
 
@@ -311,6 +322,7 @@ export function inspectGeometryCharacteristics(geometry, localUnrotatedDims = nu
   )
   const boxFaceArea = Math.max(1, width * length)
   const faceFillRatio = Math.min(1.0, maxSingleSideFaceArea / boxFaceArea)
+  const orthogonalAreaRatio = totalArea > 0 ? orthogonalArea / totalArea : 0
 
   // 1. Zero-thickness / zero-volume filter (< 2 mm true thickness)
   const isZeroThickness =
@@ -319,21 +331,33 @@ export function inspectGeometryCharacteristics(geometry, localUnrotatedDims = nu
     length < MIN_VALID_THICKNESS_MM ||
     totalArea < 10
 
-  // 2. Strict Rectilinear Board Check:
-  //    Any flat rectilinear board (orthogonal normals, <= 24 triangles, thickness between 6mm and 25mm)
+  // 2. Compound Assembly Guard (area-weighted, NOT triangle-count):
+  //    A large welded carcass (minDim > 35 mm) where orthogonal faces account for >= 40%
+  //    of total surface area must be decomposed BEFORE ornament classification so curved
+  //    feet/trims welded to the carcass never turn the whole cabinet into one ornament.
+  const isCompoundAssembly =
+    !isZeroThickness &&
+    thickness > COMPOUND_CARCASS_MIN_EXTENT_MM &&
+    length > 150 &&
+    orthogonalAreaRatio >= 0.4
+
+  // 3. Strict Rectilinear Board Check:
+  //    Any flat rectilinear board (orthogonal normals, <= 24 triangles, thickness between 6mm and 30mm)
   //    MUST be classified as a standard cuttable sheet panel — never tagged as ORNAMENT.
   const isRectilinearBoard =
     !isZeroThickness &&
     thickness >= MIN_BOARD_THICKNESS_MM - 0.5 &&
-    thickness <= MAX_BOARD_THICKNESS_MM + 0.5 &&
+    thickness <= 30.5 &&
     (validTriCount <= 24 || (nonOrthogonalTriCount <= 4 && normalSignatures.size <= 5))
 
-  // 3. Strict Ornament Check:
+  // 4. Strict Ornament Check:
   //    Only tag a mesh with `isOrnament: true` if it genuinely has curved, cylindrical, or
-  //    complex non-rectilinear geometry (> 36 triangles with non-orthogonal curved normals).
+  //    complex non-rectilinear geometry (> 36 triangles with non-orthogonal curved normals)
+  //    and is NOT a large orthogonal compound carcass assembly.
   const isCurvedOrnament =
     !isZeroThickness &&
     !isRectilinearBoard &&
+    !isCompoundAssembly &&
     validTriCount > 36 &&
     nonOrthogonalTriCount >= 6 &&
     normalSignatures.size >= 5
@@ -347,10 +371,13 @@ export function inspectGeometryCharacteristics(geometry, localUnrotatedDims = nu
     nonOrthogonalTriCount,
     distinctNormalBuckets: normalSignatures.size,
     totalArea,
+    orthogonalArea,
+    orthogonalAreaRatio,
     actualFaceArea: maxSingleSideFaceArea,
     boxFaceArea,
     faceFillRatio,
     isZeroThickness,
+    isCompoundAssembly,
     isCurvedOrnament,
     isRectilinearBoard,
   }
@@ -374,15 +401,15 @@ export function evaluateMeshGeometryKind(dx, dy, dz) {
     }
   }
 
-  // Flat planar board (smallest dimension <= 25 mm and valid board span)
+  // Flat planar board (smallest dimension <= 30 mm and valid board span, including thin 3mm glass/backs)
   if (
-    thickness <= MAX_BOARD_THICKNESS_MM + 0.5 &&
+    thickness <= 30.5 &&
     width >= MIN_SHEET_WIDTH_MM &&
     length >= MIN_SHEET_LENGTH_MM
   ) {
     return {
       kind: 'flat_board',
-      thickness: Math.max(MIN_BOARD_THICKNESS_MM, Math.round(thickness)),
+      thickness: Math.max(MIN_VALID_THICKNESS_MM, Math.round(thickness)),
       width: Math.round(width),
       length: Math.round(length),
       surfaceAreaMm2,
@@ -400,7 +427,7 @@ export function evaluateMeshGeometryKind(dx, dy, dz) {
     }
   }
 
-  // Multi-board carcass enclosure where ALL three bounding box extents exceed 50 mm
+  // Multi-board carcass enclosure where ALL three bounding box extents exceed 35 mm
   if (
     dx > COMPOUND_CARCASS_MIN_EXTENT_MM &&
     dy > COMPOUND_CARCASS_MIN_EXTENT_MM &&
@@ -480,6 +507,635 @@ export function cleanGeometryForCrispEdges(geometry) {
   cleanGeo.computeVertexNormals()
   cleanGeo.computeBoundingBox()
   return cleanGeo
+}
+
+/**
+ * Computes signed 2D shoelace area of a polygon ring `[{ u, v }]`.
+ * Positive = CCW, Negative = CW.
+ */
+function signedPolygonArea2D(ring) {
+  let sum = 0
+  const n = ring.length
+  for (let i = 0; i < n; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % n]
+    sum += a.u * b.v - b.u * a.v
+  }
+  return sum * 0.5
+}
+
+/**
+ * Ray-casting 2D point-in-polygon check used to pair split keyhole loops with their outer contour.
+ */
+function isPointInsidePolygon2D(px, py, ring) {
+  let inside = false
+  const n = ring.length
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = ring[i].u
+    const yi = ring[i].v
+    const xj = ring[j].u
+    const yj = ring[j].v
+    const intersect =
+      yi > py !== yj > py &&
+      px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-18) + xi
+    if (intersect) inside = !inside
+  }
+  return inside
+}
+
+/**
+ * Removes consecutive duplicate vertices and collapses zero-width keyhole bridge spikes (`A -> B -> A`).
+ */
+function cleanPolygonRing(rawRing) {
+  if (!Array.isArray(rawRing) || rawRing.length === 0) return []
+  let ring = []
+  for (let i = 0; i < rawRing.length; i++) {
+    if (ring.length === 0 || ring[ring.length - 1].posKey !== rawRing[i].posKey) {
+      ring.push(rawRing[i])
+    }
+  }
+  while (ring.length > 1 && ring[ring.length - 1].posKey === ring[0].posKey) {
+    ring.pop()
+  }
+
+  // Iteratively collapse zero-width spikes `A -> B -> A` (including cyclic wrap-around)
+  let changed = true
+  while (changed && ring.length >= 3) {
+    changed = false
+    for (let i = 0; i < ring.length; i++) {
+      const prevIdx = (i - 1 + ring.length) % ring.length
+      const nextIdx = (i + 1) % ring.length
+      if (ring[prevIdx].posKey === ring[nextIdx].posKey && prevIdx !== nextIdx) {
+        // Drop spike tip `i` and duplicate return `nextIdx`
+        const nextRing = []
+        for (let k = 0; k < ring.length; k++) {
+          if (k === i || k === nextIdx) continue
+          nextRing.push(ring[k])
+        }
+        ring = nextRing
+        changed = true
+        break
+      }
+    }
+    while (ring.length > 1 && ring[ring.length - 1].posKey === ring[0].posKey) {
+      ring.pop()
+    }
+  }
+
+  return ring
+}
+
+/**
+ * Splits a single keyhole-bridged polygon ring (where repeated vertices connect an outer
+ * boundary to one or more interior holes) into clean simple polygon loops.
+ */
+function splitKeyholeLoops(rawRing, depth = 0) {
+  const ring = cleanPolygonRing(rawRing)
+  if (ring.length < 3 || depth > 24) return ring.length >= 3 ? [ring] : []
+
+  // Find shortest repeated-vertex sub-cycle so multiple/nested holes peel off cleanly
+  let bestI = -1
+  let bestJ = -1
+  let bestCycleLen = Infinity
+  const seenAt = new Map()
+
+  for (let idx = 0; idx < ring.length; idx++) {
+    const key = ring[idx].posKey
+    if (seenAt.has(key)) {
+      const prevIdx = seenAt.get(key)
+      const directLen = idx - prevIdx
+      const wrapLen = ring.length - directLen
+      const minLen = Math.min(directLen, wrapLen)
+      if (minLen < bestCycleLen) {
+        bestCycleLen = minLen
+        bestI = prevIdx
+        bestJ = idx
+      }
+    }
+    seenAt.set(key, idx)
+  }
+
+  if (bestI < 0) {
+    return [ring]
+  }
+
+  const loopA = ring.slice(bestI, bestJ)
+  const loopB = [...ring.slice(0, bestI), ...ring.slice(bestJ)]
+  return [
+    ...splitKeyholeLoops(loopA, depth + 1),
+    ...splitKeyholeLoops(loopB, depth + 1),
+  ]
+}
+
+/**
+ * Pre-triangulates concave N-gons (> 3 vertices) and keyhole-bridged polygons with holes
+ * in raw Wavefront `.obj` text BEFORE `OBJLoader.parse()` runs, preventing Three.js's
+ * naive fan triangulation from creating overlapping/inverted spiderweb diagonals.
+ *
+ * Uses Newell's normal across all face vertices, orthonormal 2D projection, keyhole bridge
+ * splitting (`{ contour, holes }`), `THREE.ShapeUtils.triangulateShape` ear-clipping,
+ * consistent 3D Newell-normal winding, and preserves original `v/vt/vn` face tokens.
+ */
+export function triangulateObjNgons(objText) {
+  if (typeof objText !== 'string' || objText.length === 0) return objText
+
+  const lines = objText.split(/\r?\n/)
+  const vertices = [] // 0-indexed `[x, y, z]`
+  const outLines = []
+
+  const tmpV1 = new THREE.Vector3()
+  const tmpV2 = new THREE.Vector3()
+  const tmpCross = new THREE.Vector3()
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const rawLine = lines[lineIdx]
+    const trimmed = rawLine.trim()
+
+    if (trimmed.length === 0 || trimmed[0] === '#') {
+      outLines.push(rawLine)
+      continue
+    }
+
+    // Collect vertex coordinates (`v x y z`)
+    if (trimmed.startsWith('v ') || trimmed.startsWith('v\t')) {
+      const parts = trimmed.split(/\s+/)
+      if (parts.length >= 4) {
+        const x = parseFloat(parts[1])
+        const y = parseFloat(parts[2])
+        const z = parseFloat(parts[3])
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+          vertices.push([x, y, z])
+        } else {
+          vertices.push([0, 0, 0])
+        }
+      }
+      outLines.push(rawLine)
+      continue
+    }
+
+    // Process face definitions (`f ...`)
+    if (!(trimmed.startsWith('f ') || trimmed.startsWith('f\t'))) {
+      outLines.push(rawLine)
+      continue
+    }
+
+    const tokens = trimmed.split(/\s+/).slice(1)
+    if (tokens.length <= 3) {
+      outLines.push(rawLine)
+      continue
+    }
+
+    // Resolve tokens to 3D vertex records (supporting negative relative OBJ indices)
+    const faceItems = []
+    let validFace = true
+    for (let k = 0; k < tokens.length; k++) {
+      const tok = tokens[k]
+      const rawV = parseInt(tok.split('/')[0], 10)
+      if (!Number.isFinite(rawV) || rawV === 0) {
+        validFace = false
+        break
+      }
+      const vIdx = rawV > 0 ? rawV - 1 : vertices.length + rawV
+      if (vIdx < 0 || vIdx >= vertices.length) {
+        validFace = false
+        break
+      }
+      const coord = vertices[vIdx]
+      faceItems.push({
+        token: tok,
+        vIdx,
+        x: coord[0],
+        y: coord[1],
+        z: coord[2],
+      })
+    }
+
+    if (!validFace || faceItems.length < 3) {
+      outLines.push(rawLine)
+      continue
+    }
+
+    // 1. Compute true polygon normal using Newell's method across ALL face vertices
+    let nx = 0
+    let ny = 0
+    let nz = 0
+    let minX = Infinity, maxX = -Infinity
+    let minY = Infinity, maxY = -Infinity
+    let minZ = Infinity, maxZ = -Infinity
+
+    for (let i = 0; i < faceItems.length; i++) {
+      const p1 = faceItems[i]
+      const p2 = faceItems[(i + 1) % faceItems.length]
+      nx += (p1.y - p2.y) * (p1.z + p2.z)
+      ny += (p1.z - p2.z) * (p1.x + p2.x)
+      nz += (p1.x - p2.x) * (p1.y + p2.y)
+      if (p1.x < minX) minX = p1.x
+      if (p1.x > maxX) maxX = p1.x
+      if (p1.y < minY) minY = p1.y
+      if (p1.y > maxY) maxY = p1.y
+      if (p1.z < minZ) minZ = p1.z
+      if (p1.z > maxZ) maxZ = p1.z
+    }
+
+    const polySpan = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-4)
+    let nLen = Math.hypot(nx, ny, nz)
+
+    // Fallback to largest triangle cross product if Newell sum vanished
+    if (nLen < 1e-10 * polySpan * polySpan) {
+      let bestCrossLen = 0
+      const p0 = faceItems[0]
+      for (let i = 1; i < faceItems.length - 1; i++) {
+        const pa = faceItems[i]
+        const pb = faceItems[i + 1]
+        tmpV1.set(pa.x - p0.x, pa.y - p0.y, pa.z - p0.z)
+        tmpV2.set(pb.x - p0.x, pb.y - p0.y, pb.z - p0.z)
+        tmpCross.crossVectors(tmpV1, tmpV2)
+        const cLen = tmpCross.length()
+        if (cLen > bestCrossLen) {
+          bestCrossLen = cLen
+          nx = tmpCross.x
+          ny = tmpCross.y
+          nz = tmpCross.z
+        }
+      }
+      nLen = bestCrossLen
+    }
+
+    if (nLen < 1e-12) {
+      // Degenerate zero-area collinear N-gon — discard
+      continue
+    }
+
+    const newellNormal = new THREE.Vector3(nx / nLen, ny / nLen, nz / nLen)
+
+    // 2. Construct right-handed orthonormal 2D basis `(uAxis, vAxis)` perpendicular to Newell normal
+    const refAxis =
+      Math.abs(newellNormal.x) < 0.9
+        ? new THREE.Vector3(1, 0, 0)
+        : new THREE.Vector3(0, 1, 0)
+    const uAxis = new THREE.Vector3().crossVectors(refAxis, newellNormal).normalize()
+    const vAxis = new THREE.Vector3().crossVectors(newellNormal, uAxis).normalize()
+
+    // 3. Project all 3D vertices onto 2D `(u, v)` and stamp spatial coincidence keys
+    const origin = faceItems[0]
+    const snapScale = 1 / Math.max(1e-6, polySpan * 1e-5)
+    const projectedItems = faceItems.map((item) => {
+      const dx = item.x - origin.x
+      const dy = item.y - origin.y
+      const dz = item.z - origin.z
+      const u = dx * uAxis.x + dy * uAxis.y + dz * uAxis.z
+      const v = dx * vAxis.x + dy * vAxis.y + dz * vAxis.z
+      return {
+        ...item,
+        u,
+        v,
+        posKey: `${Math.round(u * snapScale)},${Math.round(v * snapScale)}`,
+      }
+    })
+
+    // 4. Split keyhole-bridged polygons into clean `{ contour, holes }` loops
+    const rawLoops = splitKeyholeLoops(projectedItems)
+    const minLoopArea = 1e-9 * polySpan * polySpan
+    const validLoops = rawLoops
+      .map((loop) => ({ loop, area: signedPolygonArea2D(loop) }))
+      .filter((entry) => entry.loop.length >= 3 && Math.abs(entry.area) > minLoopArea)
+      .sort((a, b) => Math.abs(b.area) - Math.abs(a.area))
+
+    if (validLoops.length === 0) {
+      continue
+    }
+
+    // Group holes under their enclosing outer contour(s)
+    const polygonSets = []
+    for (let i = 0; i < validLoops.length; i++) {
+      const candidate = validLoops[i]
+      // Sample an interior/vertex point to test containment inside existing outer contours
+      let assignedParent = null
+      for (let p = 0; p < polygonSets.length; p++) {
+        const outer = polygonSets[p].contour
+        // Pick a vertex of `candidate` that does not lie directly on `outer`, or fall back to its midpoint
+        let testPt = null
+        const outerKeys = polygonSets[p].keySet
+        for (let k = 0; k < candidate.loop.length; k++) {
+          if (!outerKeys.has(candidate.loop[k].posKey)) {
+            testPt = candidate.loop[k]
+            break
+          }
+        }
+        if (!testPt) {
+          let su = 0
+          let sv = 0
+          for (let k = 0; k < candidate.loop.length; k++) {
+            su += candidate.loop[k].u
+            sv += candidate.loop[k].v
+          }
+          testPt = { u: su / candidate.loop.length, v: sv / candidate.loop.length }
+        }
+        if (isPointInsidePolygon2D(testPt.u, testPt.v, outer)) {
+          assignedParent = polygonSets[p]
+          break
+        }
+      }
+
+      if (assignedParent) {
+        assignedParent.holes.push(candidate.loop)
+      } else {
+        polygonSets.push({
+          contour: candidate.loop,
+          keySet: new Set(candidate.loop.map((item) => item.posKey)),
+          holes: [],
+        })
+      }
+    }
+
+    // 5. Triangulate each `{ contour, holes }` with `THREE.ShapeUtils.triangulateShape`
+    const emittedTriangles = []
+    const minTriDoubleArea = 1e-10 * polySpan * polySpan
+
+    for (let s = 0; s < polygonSets.length; s++) {
+      const polySet = polygonSets[s]
+      // Pre-orient contour CCW (positive 2D area) and holes CW (negative 2D area)
+      // so `THREE.ShapeUtils.triangulateShape` preserves exact index correspondence.
+      const contourOriented =
+        signedPolygonArea2D(polySet.contour) >= 0
+          ? [...polySet.contour]
+          : [...polySet.contour].reverse()
+      const holesOriented = polySet.holes.map((h) =>
+        signedPolygonArea2D(h) <= 0 ? [...h] : [...h].reverse()
+      )
+
+      const contourVec2 = contourOriented.map((pt) => new THREE.Vector2(pt.u, pt.v))
+      const holesVec2 = holesOriented.map((h) =>
+        h.map((pt) => new THREE.Vector2(pt.u, pt.v))
+      )
+
+      let triIndices = []
+      try {
+        triIndices = THREE.ShapeUtils.triangulateShape(contourVec2, holesVec2)
+      } catch {
+        triIndices = []
+      }
+
+      const flatItems = [...contourOriented]
+      for (let h = 0; h < holesOriented.length; h++) {
+        flatItems.push(...holesOriented[h])
+      }
+
+      for (let t = 0; t < triIndices.length; t++) {
+        const [ia, ib, ic] = triIndices[t]
+        const pA = flatItems[ia]
+        const pB = flatItems[ib]
+        const pC = flatItems[ic]
+        if (!pA || !pB || !pC) continue
+        if (
+          pA.posKey === pB.posKey ||
+          pB.posKey === pC.posKey ||
+          pA.posKey === pC.posKey
+        ) {
+          continue
+        }
+
+        // Enforce consistent 3D winding aligned positively with the Newell normal
+        tmpV1.set(pB.x - pA.x, pB.y - pA.y, pB.z - pA.z)
+        tmpV2.set(pC.x - pA.x, pC.y - pA.y, pC.z - pA.z)
+        tmpCross.crossVectors(tmpV1, tmpV2)
+        const doubleArea = tmpCross.length()
+        if (doubleArea < minTriDoubleArea) continue
+
+        if (tmpCross.dot(newellNormal) < 0) {
+          emittedTriangles.push(`f ${pA.token} ${pC.token} ${pB.token}`)
+        } else {
+          emittedTriangles.push(`f ${pA.token} ${pB.token} ${pC.token}`)
+        }
+      }
+    }
+
+    if (emittedTriangles.length > 0) {
+      for (let t = 0; t < emittedTriangles.length; t++) {
+        outLines.push(emittedTriangles[t])
+      }
+    } else {
+      // Safe fallback if triangulation produced no triangles
+      outLines.push(rawLine)
+    }
+  }
+
+  return outLines.join('\n')
+}
+
+/**
+ * Builds crisp structural crease and open-perimeter outlines for a `BufferGeometry`:
+ *  1. Extracts position-only triangles and welds coincident vertices (`tolerance = 1e-4`+).
+ *  2. Deduplicates identical/coincident triangles (removing double-faced OBJ trims/feet).
+ *  3. Suppresses edges shared by coplanar triangles (both 0° and 180° inverted seams)
+ *     and coplanar T-junction seams so only true creases (`>= thresholdAngle`) and
+ *     genuine perimeter borders render.
+ */
+export function buildCleanEdgesGeometry(geometry, thresholdAngle = 28) {
+  if (!geometry || !geometry.attributes?.position) {
+    return new THREE.BufferGeometry()
+  }
+
+  const nonIndexed = geometry.index ? geometry.toNonIndexed() : geometry
+  const posAttr = nonIndexed.attributes.position
+  const rawTriCount = Math.floor(posAttr.count / 3)
+  if (rawTriCount === 0) {
+    return new THREE.BufferGeometry()
+  }
+
+  // Fallback directly to THREE.EdgesGeometry on huge dense meshes
+  if (rawTriCount > 60000) {
+    return new THREE.EdgesGeometry(geometry, thresholdAngle)
+  }
+
+  geometry.computeBoundingBox()
+  const bb = geometry.boundingBox
+  const maxSpan = bb
+    ? Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z, 1)
+    : 1
+  const weldTol = Math.max(1e-4, Math.min(0.05, maxSpan * 1e-5))
+  const invTol = 1 / weldTol
+
+  const weldedVerts = []
+  const vertKeyToIdx = new Map()
+  const getWeldedIdx = (x, y, z) => {
+    const key = `${Math.round(x * invTol)},${Math.round(y * invTol)},${Math.round(z * invTol)}`
+    let idx = vertKeyToIdx.get(key)
+    if (idx === undefined) {
+      idx = weldedVerts.length
+      weldedVerts.push(new THREE.Vector3(x, y, z))
+      vertKeyToIdx.set(key, idx)
+    }
+    return idx
+  }
+
+  const seenTris = new Set()
+  const uniqueTris = []
+  const e1 = new THREE.Vector3()
+  const e2 = new THREE.Vector3()
+  const normal = new THREE.Vector3()
+
+  for (let t = 0; t < rawTriCount; t++) {
+    const i0 = t * 3
+    const v0 = getWeldedIdx(posAttr.getX(i0), posAttr.getY(i0), posAttr.getZ(i0))
+    const v1 = getWeldedIdx(
+      posAttr.getX(i0 + 1),
+      posAttr.getY(i0 + 1),
+      posAttr.getZ(i0 + 1)
+    )
+    const v2 = getWeldedIdx(
+      posAttr.getX(i0 + 2),
+      posAttr.getY(i0 + 2),
+      posAttr.getZ(i0 + 2)
+    )
+
+    if (v0 === v1 || v1 === v2 || v0 === v2) continue
+
+    const a = Math.min(v0, v1, v2)
+    const c = Math.max(v0, v1, v2)
+    const b = v0 + v1 + v2 - a - c
+    const triKey = `${a},${b},${c}`
+    if (seenTris.has(triKey)) continue
+    seenTris.add(triKey)
+
+    const p0 = weldedVerts[v0]
+    const p1 = weldedVerts[v1]
+    const p2 = weldedVerts[v2]
+    e1.subVectors(p1, p0)
+    e2.subVectors(p2, p0)
+    normal.crossVectors(e1, e2)
+    const len = normal.length()
+    if (len < 1e-6) continue
+    normal.divideScalar(len)
+
+    uniqueTris.push({
+      v0,
+      v1,
+      v2,
+      nx: normal.x,
+      ny: normal.y,
+      nz: normal.z,
+      d: normal.x * p0.x + normal.y * p0.y + normal.z * p0.z,
+    })
+  }
+
+  const edgeMap = new Map()
+  const registerEdge = (va, vb, triIdx) => {
+    const lo = va < vb ? va : vb
+    const hi = va < vb ? vb : va
+    const key = `${lo}:${hi}`
+    let rec = edgeMap.get(key)
+    if (!rec) {
+      rec = { lo, hi, tris: [triIdx] }
+      edgeMap.set(key, rec)
+    } else {
+      rec.tris.push(triIdx)
+    }
+  }
+
+  for (let t = 0; t < uniqueTris.length; t++) {
+    const tr = uniqueTris[t]
+    registerEdge(tr.v0, tr.v1, t)
+    registerEdge(tr.v1, tr.v2, t)
+    registerEdge(tr.v2, tr.v0, t)
+  }
+
+  const cosThreshold = Math.cos((thresholdAngle * Math.PI) / 180)
+  const openEdges = []
+  const edgePositions = []
+
+  const pushEdge = (loIdx, hiIdx) => {
+    const pA = weldedVerts[loIdx]
+    const pB = weldedVerts[hiIdx]
+    edgePositions.push(pA.x, pA.y, pA.z, pB.x, pB.y, pB.z)
+  }
+
+  for (const edge of edgeMap.values()) {
+    const tList = edge.tris
+    if (tList.length === 1) {
+      openEdges.push(edge)
+      continue
+    }
+
+    // Check dihedral angle between incident faces (using |dot| to suppress 180° coplanar flips)
+    let isCrease = false
+    for (let i = 0; i < tList.length && !isCrease; i++) {
+      const ti = uniqueTris[tList[i]]
+      for (let j = i + 1; j < tList.length; j++) {
+        const tj = uniqueTris[tList[j]]
+        const absDot = Math.abs(ti.nx * tj.nx + ti.ny * tj.ny + ti.nz * tj.nz)
+        if (absDot <= cosThreshold) {
+          isCrease = true
+          break
+        }
+      }
+    }
+    if (isCrease) {
+      pushEdge(edge.lo, edge.hi)
+    }
+  }
+
+  // Filter out T-junction split edges on coplanar faces before emitting open perimeter edges
+  if (openEdges.length > 0) {
+    const planeTol = Math.max(0.25, weldTol * 10)
+    const segTolSq = planeTol * planeTol
+    const ab = new THREE.Vector3()
+    const ap = new THREE.Vector3()
+    const mid = new THREE.Vector3()
+    const triListByOpen = openEdges.length <= 2000
+
+    for (let oi = 0; oi < openEdges.length; oi++) {
+      const oe = openEdges[oi]
+      const owner = uniqueTris[oe.tris[0]]
+      let isCoplanarTJunction = false
+
+      if (triListByOpen) {
+        const pLo = weldedVerts[oe.lo]
+        const pHi = weldedVerts[oe.hi]
+        mid.addVectors(pLo, pHi).multiplyScalar(0.5)
+
+        // Check if another open edge on the same coplanar plane colinearly covers this segment's midpoint
+        for (let oj = 0; oj < openEdges.length; oj++) {
+          if (oi === oj) continue
+          const other = openEdges[oj]
+          const otherTri = uniqueTris[other.tris[0]]
+          const absDot = Math.abs(
+            owner.nx * otherTri.nx + owner.ny * otherTri.ny + owner.nz * otherTri.nz
+          )
+          if (absDot < 0.995) continue
+
+          const qA = weldedVerts[other.lo]
+          const qB = weldedVerts[other.hi]
+          ab.subVectors(qB, qA)
+          const abLenSq = ab.lengthSq()
+          if (abLenSq < 1e-8) continue
+
+          ap.subVectors(mid, qA)
+          const proj = ap.dot(ab) / abLenSq
+          if (proj < -0.001 || proj > 1.001) continue
+
+          const cx = qA.x + ab.x * proj - mid.x
+          const cy = qA.y + ab.y * proj - mid.y
+          const cz = qA.z + ab.z * proj - mid.z
+          if (cx * cx + cy * cy + cz * cz <= segTolSq) {
+            isCoplanarTJunction = true
+            break
+          }
+        }
+      }
+
+      if (!isCoplanarTJunction) {
+        pushEdge(oe.lo, oe.hi)
+      }
+    }
+  }
+
+  const outGeo = new THREE.BufferGeometry()
+  outGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(edgePositions, 3)
+  )
+  return outGeo
 }
 
 /**
@@ -1133,11 +1789,16 @@ function buildExtrudedPolygonGeometryFrom2DTris(
 }
 
 /**
- * Decomposes a multi-board compound carcass mesh (`dx > 50 && dy > 50 && dz > 50`)
- * by clustering faces according to their orthogonal normals (±Y, ±X, ±Z),
- * pairing opposing parallel faces separated by board thickness (`<= 25 mm`),
- * preserving/extruding actual source polygon triangles when `actualArea < 0.85 * rectArea`,
- * and subdividing L-shaped / stepped panels into real rectangular sub-panels for the Cutting List.
+ * Decomposes a multi-board compound carcass mesh (`minDim > 35 mm`) using
+ * hybrid decomposition:
+ *  1. Separates localized curved/ornamental sub-regions (e.g., 4 welded curved
+ *     cabinet feet) via connected-component flood-fill BEFORE orthogonal extraction.
+ *  2. Groups remaining orthogonal faces (`max(|nx|,|ny|,|nz|) > 0.95`) by plane
+ *     and pairs opposing parallel planes (`4 mm <= |d1 - d2| <= 35 mm`,
+ *     2D overlap `>= 50%`) into real volumetric slab boards.
+ *  3. Discards thin bridging edge rim strips from becoming fake standalone boards.
+ *  4. Preserves/extrudes non-rectangular L-shaped panels (`actualArea < 0.85 * rectArea`)
+ *     and subdivides them into rectangular sub-panels for the Cutting List.
  */
 export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThickness = 18) {
   if (!geometry || !geometry.attributes?.position) {
@@ -1150,6 +1811,11 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
   const triCount = Math.floor(posAttr.count / 3)
   if (triCount < 2) {
     return { boards: [], hardware: [] }
+  }
+
+  const parentSize = new THREE.Vector3()
+  if (parentWorldBox && !parentWorldBox.isEmpty()) {
+    parentWorldBox.getSize(parentSize)
   }
 
   const buckets = {
@@ -1175,8 +1841,8 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     const thickSpan = Math.min(uSpan, vSpan)
     const longSpan = Math.max(uSpan, vSpan)
     if (
-      thickSpan < MIN_BOARD_THICKNESS_MM - 0.5 ||
-      thickSpan > MAX_BOARD_THICKNESS_MM + 1.0 ||
+      thickSpan < MIN_COMPOUND_BOARD_THICKNESS_MM - 0.5 ||
+      thickSpan > MAX_COMPOUND_BOARD_THICKNESS_MM + 1.0 ||
       longSpan < 25.0
     ) {
       return
@@ -1196,7 +1862,10 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     })
   }
 
+  // Pass 0: Collect all valid triangles & separate orthogonal vs. non-orthogonal faces
   const allTriRecords = []
+  const nonOrthoTris = []
+  const orthoTris = []
   const vA = new THREE.Vector3()
   const vB = new THREE.Vector3()
   const vC = new THREE.Vector3()
@@ -1214,7 +1883,7 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     e2.subVectors(vC, vA)
     normal.crossVectors(e1, e2)
     const doubleArea = normal.length()
-    if (doubleArea < 2.0) continue
+    if (doubleArea < 1.5) continue
     normal.divideScalar(doubleArea)
 
     const xMin = Math.min(vA.x, vB.x, vC.x)
@@ -1223,95 +1892,339 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     const yMax = Math.max(vA.y, vB.y, vC.y)
     const zMin = Math.min(vA.z, vB.z, vC.z)
     const zMax = Math.max(vA.z, vB.z, vC.z)
+    const cx = (vA.x + vB.x + vC.x) / 3
     const cy = (vA.y + vB.y + vC.y) / 3
-
-    allTriRecords.push({ t, cy, yMin, yMax })
-
+    const cz = (vA.z + vB.z + vC.z) / 3
     const ax = Math.abs(normal.x)
     const ay = Math.abs(normal.y)
     const az = Math.abs(normal.z)
+    const maxAxisComp = Math.max(ax, ay, az)
+    const isOrtho = maxAxisComp > 0.95
 
-    // Filter out thin board-edge rim strips (<= 29 mm wide) so 18mm edges of
-    // perpendicular boards never stretch a panel's bounding box across open cubbies,
-    // while retaining them to infer exact thickness & extrusion side for single-face shells.
-    const edgeStripLimit = MAX_BOARD_THICKNESS_MM + 4.0
+    const rec = {
+      t,
+      ax,
+      ay,
+      az,
+      nx: normal.x,
+      ny: normal.y,
+      nz: normal.z,
+      area: doubleArea * 0.5,
+      isOrtho,
+      xMin,
+      xMax,
+      yMin,
+      yMax,
+      zMin,
+      zMax,
+      cx,
+      cy,
+      cz,
+      vAx: vA.x,
+      vAy: vA.y,
+      vAz: vA.z,
+      vBx: vB.x,
+      vBy: vB.y,
+      vBz: vB.z,
+      vCx: vC.x,
+      vCy: vC.y,
+      vCz: vC.z,
+    }
+    allTriRecords.push(rec)
+    if (isOrtho) {
+      orthoTris.push(rec)
+    } else {
+      nonOrthoTris.push(rec)
+    }
+  }
 
-    if (ay >= ax && ay >= az) {
-      const uSpan = xMax - xMin
-      const vSpan = zMax - zMin
+  // Stage 1: Partition curved / ornamental sub-regions (e.g., 4 welded corner feet) FIRST
+  // Seed from non-orthogonal curved triangles and expand via shared vertices across
+  // adjacent small orthogonal facets (<= 150 mm span, e.g. cardinal 0°/90°/180°/270°
+  // cylinder facets & foot caps) so turned/cylindrical feet never split into 4 arcs,
+  // while stopping cleanly at broad carcass panels (> 150 mm span).
+  const extractedHardware = []
+  const claimedByOrnament = new Uint8Array(triCount)
+
+  if (nonOrthoTris.length >= 4) {
+    const smallOrthoCandidates = orthoTris.filter((ot) => {
+      const spanX = ot.xMax - ot.xMin
+      const spanY = ot.yMax - ot.yMin
+      const spanZ = ot.zMax - ot.zMin
+      return Math.max(spanX, spanY, spanZ) <= 150
+    })
+
+    const combinedOrnPool = [...nonOrthoTris, ...smallOrthoCandidates]
+    const nPool = combinedOrnPool.length
+    const isSeedCurved = new Uint8Array(nPool)
+    for (let i = 0; i < nonOrthoTris.length; i++) isSeedCurved[i] = 1
+
+    const cParent = new Int32Array(nPool)
+    for (let i = 0; i < nPool; i++) cParent[i] = i
+    const findC = (i) => {
+      let r = i
+      while (cParent[r] !== r) r = cParent[r]
+      let curr = i
+      while (curr !== r) {
+        const nxt = cParent[curr]
+        cParent[curr] = r
+        curr = nxt
+      }
+      return r
+    }
+    const unionC = (a, b) => {
+      const ra = findC(a)
+      const rb = findC(b)
+      if (ra !== rb) cParent[rb] = ra
+    }
+
+    // 1a. Flood-fill over shared quantized vertices (tolerance ~2 mm)
+    const vertToPoolIdx = new Map()
+    const regVert = (vx, vy, vz, idx) => {
+      const key = `${Math.round(vx * 0.5)},${Math.round(vy * 0.5)},${Math.round(vz * 0.5)}`
+      const prev = vertToPoolIdx.get(key)
+      if (prev !== undefined) unionC(idx, prev)
+      else vertToPoolIdx.set(key, idx)
+    }
+    for (let i = 0; i < nPool; i++) {
+      const tr = combinedOrnPool[i]
+      regVert(tr.vAx, tr.vAy, tr.vAz, i)
+      regVert(tr.vBx, tr.vBy, tr.vBz, i)
+      regVert(tr.vCx, tr.vCy, tr.vCz, i)
+    }
+
+    // Keep only connected components that actually contain curved non-orthogonal seed triangles
+    const rawClustersMap = new Map()
+    for (let i = 0; i < nPool; i++) {
+      const r = findC(i)
+      const tr = combinedOrnPool[i]
+      if (!rawClustersMap.has(r)) {
+        rawClustersMap.set(r, {
+          xMin: tr.xMin,
+          xMax: tr.xMax,
+          yMin: tr.yMin,
+          yMax: tr.yMax,
+          zMin: tr.zMin,
+          zMax: tr.zMax,
+          curvedCount: isSeedCurved[i] ? 1 : 0,
+          tris: [tr],
+        })
+      } else {
+        const c = rawClustersMap.get(r)
+        c.xMin = Math.min(c.xMin, tr.xMin)
+        c.xMax = Math.max(c.xMax, tr.xMax)
+        c.yMin = Math.min(c.yMin, tr.yMin)
+        c.yMax = Math.max(c.yMax, tr.yMax)
+        c.zMin = Math.min(c.zMin, tr.zMin)
+        c.zMax = Math.max(c.zMax, tr.zMax)
+        if (isSeedCurved[i]) c.curvedCount += 1
+        c.tris.push(tr)
+      }
+    }
+
+    // 1b. Merge curved sub-islands within close proximity (<= 6 mm) belonging to the same foot/trim
+    const rawClusters = [...rawClustersMap.values()].filter((c) => c.curvedCount >= 4)
+    const clCount = rawClusters.length
+    const clParent = new Int32Array(clCount)
+    for (let i = 0; i < clCount; i++) clParent[i] = i
+    const findCl = (i) => {
+      let r = i
+      while (clParent[r] !== r) r = clParent[r]
+      return r
+    }
+    for (let i = 0; i < clCount; i++) {
+      const a = rawClusters[i]
+      for (let j = i + 1; j < clCount; j++) {
+        const b = rawClusters[j]
+        const nearX = Math.min(a.xMax + 6, b.xMax + 6) >= Math.max(a.xMin - 6, b.xMin - 6)
+        const nearY = Math.min(a.yMax + 6, b.yMax + 6) >= Math.max(a.yMin - 6, b.yMin - 6)
+        const nearZ = Math.min(a.zMax + 6, b.zMax + 6) >= Math.max(a.zMin - 6, b.zMin - 6)
+        if (nearX && nearY && nearZ) {
+          const ra = findCl(i)
+          const rb = findCl(j)
+          if (ra !== rb) clParent[rb] = ra
+        }
+      }
+    }
+
+    const mergedClusters = new Map()
+    for (let i = 0; i < clCount; i++) {
+      const r = findCl(i)
+      const c = rawClusters[i]
+      if (!mergedClusters.has(r)) {
+        mergedClusters.set(r, { ...c, tris: [...c.tris] })
+      } else {
+        const g = mergedClusters.get(r)
+        g.xMin = Math.min(g.xMin, c.xMin)
+        g.xMax = Math.max(g.xMax, c.xMax)
+        g.yMin = Math.min(g.yMin, c.yMin)
+        g.yMax = Math.max(g.yMax, c.yMax)
+        g.zMin = Math.min(g.zMin, c.zMin)
+        g.zMax = Math.max(g.zMax, c.zMax)
+        g.curvedCount += c.curvedCount
+        g.tris.push(...c.tris)
+      }
+    }
+
+    // 1c. Absorb any remaining tiny orthogonal cap triangles strictly inside each localized curved cluster
+    const pMaxX = parentSize.x > 0 ? parentSize.x * 0.55 : Infinity
+    const pMaxY = parentSize.y > 0 ? parentSize.y * 0.55 : Infinity
+    const pMaxZ = parentSize.z > 0 ? parentSize.z * 0.55 : Infinity
+
+    for (const cluster of mergedClusters.values()) {
+      if (cluster.curvedCount < 4) continue
+      const cDx = cluster.xMax - cluster.xMin
+      const cDy = cluster.yMax - cluster.yMin
+      const cDz = cluster.zMax - cluster.zMin
+      const cMax = Math.max(cDx, cDy, cDz)
+      if (cMax < 12 || cMax > 260) continue
+      if (cDx > pMaxX && cDy > pMaxY && cDz > pMaxZ) continue
+
+      const clusterTriIndices = cluster.tris.map((tr) => tr.t)
+      clusterTriIndices.forEach((tIdx) => {
+        claimedByOrnament[tIdx] = 1
+      })
+
+      // Absorb localized orthogonal cap/side faces bounded inside this protrusion
+      const maxCapSpan = cMax + 12
+      for (let k = 0; k < orthoTris.length; k++) {
+        const ot = orthoTris[k]
+        if (claimedByOrnament[ot.t]) continue
+        const otMaxSpan = Math.max(
+          ot.xMax - ot.xMin,
+          ot.yMax - ot.yMin,
+          ot.zMax - ot.zMin
+        )
+        if (otMaxSpan > maxCapSpan) continue
+        if (
+          ot.xMin >= cluster.xMin - 4.0 &&
+          ot.xMax <= cluster.xMax + 4.0 &&
+          ot.yMin >= cluster.yMin - 4.0 &&
+          ot.yMax <= cluster.yMax + 4.0 &&
+          ot.zMin >= cluster.zMin - 4.0 &&
+          ot.zMax <= cluster.zMax + 4.0
+        ) {
+          claimedByOrnament[ot.t] = 1
+          clusterTriIndices.push(ot.t)
+        }
+      }
+
+      const subPositions = new Float32Array(clusterTriIndices.length * 9)
+      let wIdx = 0
+      for (let i = 0; i < clusterTriIndices.length; i++) {
+        const baseV = clusterTriIndices[i] * 3
+        for (let v = 0; v < 3; v++) {
+          subPositions[wIdx++] = posAttr.getX(baseV + v)
+          subPositions[wIdx++] = posAttr.getY(baseV + v)
+          subPositions[wIdx++] = posAttr.getZ(baseV + v)
+        }
+      }
+      const ornGeo = new THREE.BufferGeometry()
+      ornGeo.setAttribute('position', new THREE.BufferAttribute(subPositions, 3))
+      ornGeo.computeBoundingBox()
+      const fb = ornGeo.boundingBox
+      if (!fb) continue
+      const fSize = new THREE.Vector3()
+      const fCenter = new THREE.Vector3()
+      fb.getSize(fSize)
+      fb.getCenter(fCenter)
+      const ornInfo = inspectGeometryCharacteristics(ornGeo)
+      if (!ornInfo.isZeroThickness && Math.max(fSize.x, fSize.y, fSize.z) >= 12) {
+        const cleanedOrn = cleanGeometryForCrispEdges(ornGeo)
+        cleanedOrn.translate(-fCenter.x, -fCenter.y, -fCenter.z)
+        cleanedOrn.computeVertexNormals()
+        cleanedOrn.computeBoundingBox()
+        extractedHardware.push({
+          geometry: cleanedOrn,
+          position: fCenter,
+          isCurvedOrnament: true,
+        })
+      }
+    }
+  }
+
+  // Stage 2: Bucket remaining unclaimed orthogonal faces into ±X, ±Y, ±Z planes
+  // Filter out thin bridging edge rim strips (<= 39 mm wide, below MIN_SHEET_WIDTH_MM)
+  const edgeStripLimit = MAX_COMPOUND_BOARD_THICKNESS_MM + 4.0
+
+  for (let k = 0; k < orthoTris.length; k++) {
+    const tr = orthoTris[k]
+    if (claimedByOrnament[tr.t]) continue
+
+    if (tr.ay >= tr.ax && tr.ay >= tr.az) {
+      const uSpan = tr.xMax - tr.xMin
+      const vSpan = tr.zMax - tr.zMin
       if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
-        recordRimStrip('Y', cy, 'X', xMin, xMax, 'Z', zMin, zMax, doubleArea * 0.5)
+        recordRimStrip('Y', tr.cy, 'X', tr.xMin, tr.xMax, 'Z', tr.zMin, tr.zMax, tr.area)
         continue
       }
       buckets.Y.push({
-        t,
-        nSign: normal.y >= 0 ? 1 : -1,
-        p: cy,
-        pMin: yMin,
-        pMax: yMax,
-        uA: vA.x,
-        vA: vA.z,
-        uB: vB.x,
-        vB: vB.z,
-        uC: vC.x,
-        vC: vC.z,
-        uMin: xMin,
-        uMax: xMax,
-        vMin: zMin,
-        vMax: zMax,
-        area: doubleArea * 0.5,
+        t: tr.t,
+        nSign: tr.ny >= 0 ? 1 : -1,
+        p: tr.cy,
+        pMin: tr.yMin,
+        pMax: tr.yMax,
+        uA: tr.vAx,
+        vA: tr.vAz,
+        uB: tr.vBx,
+        vB: tr.vBz,
+        uC: tr.vCx,
+        vC: tr.vCz,
+        uMin: tr.xMin,
+        uMax: tr.xMax,
+        vMin: tr.zMin,
+        vMax: tr.zMax,
+        area: tr.area,
       })
-    } else if (ax >= ay && ax >= az) {
-      const uSpan = yMax - yMin
-      const vSpan = zMax - zMin
+    } else if (tr.ax >= tr.ay && tr.ax >= tr.az) {
+      const uSpan = tr.yMax - tr.yMin
+      const vSpan = tr.zMax - tr.zMin
       if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
-        const cx = (vA.x + vB.x + vC.x) / 3
-        recordRimStrip('X', cx, 'Y', yMin, yMax, 'Z', zMin, zMax, doubleArea * 0.5)
+        recordRimStrip('X', tr.cx, 'Y', tr.yMin, tr.yMax, 'Z', tr.zMin, tr.zMax, tr.area)
         continue
       }
       buckets.X.push({
-        t,
-        nSign: normal.x >= 0 ? 1 : -1,
-        p: (vA.x + vB.x + vC.x) / 3,
-        pMin: xMin,
-        pMax: xMax,
-        uA: vA.y,
-        vA: vA.z,
-        uB: vB.y,
-        vB: vB.z,
-        uC: vC.y,
-        vC: vC.z,
-        uMin: yMin,
-        uMax: yMax,
-        vMin: zMin,
-        vMax: zMax,
-        area: doubleArea * 0.5,
+        t: tr.t,
+        nSign: tr.nx >= 0 ? 1 : -1,
+        p: tr.cx,
+        pMin: tr.xMin,
+        pMax: tr.xMax,
+        uA: tr.vAy,
+        vA: tr.vAz,
+        uB: tr.vBy,
+        vB: tr.vBz,
+        uC: tr.vCy,
+        vC: tr.vCz,
+        uMin: tr.yMin,
+        uMax: tr.yMax,
+        vMin: tr.zMin,
+        vMax: tr.zMax,
+        area: tr.area,
       })
     } else {
-      const uSpan = xMax - xMin
-      const vSpan = yMax - yMin
+      const uSpan = tr.xMax - tr.xMin
+      const vSpan = tr.yMax - tr.yMin
       if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
-        const cz = (vA.z + vB.z + vC.z) / 3
-        recordRimStrip('Z', cz, 'X', xMin, xMax, 'Y', yMin, yMax, doubleArea * 0.5)
+        recordRimStrip('Z', tr.cz, 'X', tr.xMin, tr.xMax, 'Y', tr.yMin, tr.yMax, tr.area)
         continue
       }
       buckets.Z.push({
-        t,
-        nSign: normal.z >= 0 ? 1 : -1,
-        p: (vA.z + vB.z + vC.z) / 3,
-        pMin: zMin,
-        pMax: zMax,
-        uA: vA.x,
-        vA: vA.y,
-        uB: vB.x,
-        vB: vB.y,
-        uC: vC.x,
-        vC: vC.y,
-        uMin: xMin,
-        uMax: xMax,
-        vMin: yMin,
-        vMax: yMax,
-        area: doubleArea * 0.5,
+        t: tr.t,
+        nSign: tr.nz >= 0 ? 1 : -1,
+        p: tr.cz,
+        pMin: tr.zMin,
+        pMax: tr.zMax,
+        uA: tr.vAx,
+        vA: tr.vAy,
+        uB: tr.vBx,
+        vB: tr.vBy,
+        uC: tr.vCx,
+        vC: tr.vCy,
+        uMin: tr.xMin,
+        uMax: tr.xMax,
+        vMin: tr.yMin,
+        vMax: tr.yMax,
+        area: tr.area,
       })
     }
   }
@@ -1367,6 +2280,8 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
         patchMap.set(r, {
           pSum: t.p * t.area,
           rawAreaSum: t.area,
+          posSignArea: t.nSign >= 0 ? t.area : 0,
+          negSignArea: t.nSign < 0 ? t.area : 0,
           pMin: t.pMin,
           pMax: t.pMax,
           uMin: t.uMin,
@@ -1379,6 +2294,8 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
         const g = patchMap.get(r)
         g.pSum += t.p * t.area
         g.rawAreaSum += t.area
+        if (t.nSign >= 0) g.posSignArea += t.area
+        else g.negSignArea += t.area
         g.pMin = Math.min(g.pMin, t.pMin)
         g.pMax = Math.max(g.pMax, t.pMax)
         g.uMin = Math.min(g.uMin, t.uMin)
@@ -1414,9 +2331,13 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
         continue
       }
 
+      const maxSignArea = Math.max(g.posSignArea, g.negSignArea)
+      const minSignArea = Math.min(g.posSignArea, g.negSignArea)
       broadPatches.push({
         ...g,
         p: g.pSum / Math.max(1e-5, g.rawAreaSum),
+        dominantSign: g.posSignArea >= g.negSignArea ? 1 : -1,
+        isDoubleSided: maxSignArea > 0 && minSignArea / maxSignArea > 0.25,
         du,
         dv,
         actualArea: metrics.actualArea,
@@ -1428,36 +2349,72 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     if (broadPatches.length === 0) continue
 
     // 3. Opposing Face Pairing: pair opposing parallel face clusters separated by
-    //    board thickness (`<= 25 mm`) into a single volumetric panel
+    //    valid board thickness (`4 mm <= |d1 - d2| <= 35 mm`, overlap >= 50%) into
+    //    discrete volumetric panels, processed closest-first without >35mm chaining.
     const m = broadPatches.length
     const pParent = new Int32Array(m)
-    for (let i = 0; i < m; i++) pParent[i] = i
+    const groupMinP = new Float64Array(m)
+    const groupMaxP = new Float64Array(m)
+    for (let i = 0; i < m; i++) {
+      pParent[i] = i
+      groupMinP[i] = broadPatches[i].pMin
+      groupMaxP[i] = broadPatches[i].pMax
+    }
     const findPatch = (i) => {
       let r = i
       while (pParent[r] !== r) r = pParent[r]
       return r
     }
 
+    const candidatePairs = []
     for (let i = 0; i < m; i++) {
       const pi = broadPatches[i]
       for (let j = i + 1; j < m; j++) {
         const pj = broadPatches[j]
         const dp = Math.abs(pi.p - pj.p)
-        if (dp > MAX_BOARD_THICKNESS_MM) continue
+        if (dp > MAX_COMPOUND_BOARD_THICKNESS_MM) continue
+
+        // Require opposing normal directions (+N and -N) for distinct parallel planes (>= 4 mm)
+        if (
+          dp >= MIN_COMPOUND_BOARD_THICKNESS_MM &&
+          !pi.isDoubleSided &&
+          !pj.isDoubleSided &&
+          pi.dominantSign === pj.dominantSign
+        ) {
+          continue
+        }
 
         const diffU = Math.abs(pi.du - pj.du)
         const diffV = Math.abs(pi.dv - pj.dv)
-        if (diffU > MAX_BOARD_THICKNESS_MM * 2.2 || diffV > MAX_BOARD_THICKNESS_MM * 2.2) {
+        if (
+          diffU > MAX_COMPOUND_BOARD_THICKNESS_MM * 2.5 ||
+          diffV > MAX_COMPOUND_BOARD_THICKNESS_MM * 2.5
+        ) {
           continue
         }
 
         const overlapRatio = compute2DOverlapRatio(pi, pj, 12.0)
-        if (overlapRatio > 0.5 || (dp <= 3.5 && overlapRatio > 0.25)) {
-          const ri = findPatch(i)
-          const rj = findPatch(j)
-          if (ri !== rj) pParent[rj] = ri
+        if (overlapRatio >= 0.5 || (dp <= 3.5 && overlapRatio > 0.25)) {
+          candidatePairs.push({ i, j, dp, overlapRatio })
         }
       }
+    }
+
+    candidatePairs.sort((a, b) => a.dp - b.dp || b.overlapRatio - a.overlapRatio)
+
+    for (let c = 0; c < candidatePairs.length; c++) {
+      const { i, j } = candidatePairs[c]
+      const ri = findPatch(i)
+      const rj = findPatch(j)
+      if (ri === rj) continue
+      const combinedMinP = Math.min(groupMinP[ri], groupMinP[rj])
+      const combinedMaxP = Math.max(groupMaxP[ri], groupMaxP[rj])
+      if (combinedMaxP - combinedMinP > MAX_COMPOUND_BOARD_THICKNESS_MM + 0.5) {
+        continue
+      }
+      pParent[rj] = ri
+      groupMinP[ri] = combinedMinP
+      groupMaxP[ri] = combinedMaxP
     }
 
     const boardMap = new Map()
@@ -1638,11 +2595,14 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
   for (let i = 0; i < pendingAxisBoards.length; i++) {
     const item = pendingAxisBoards[i]
     const rawThick = item.b.pMax - item.b.pMin
-    if (rawThick >= MIN_BOARD_THICKNESS_MM && rawThick <= MAX_BOARD_THICKNESS_MM) {
+    if (
+      rawThick >= MIN_COMPOUND_BOARD_THICKNESS_MM &&
+      rawThick <= MAX_COMPOUND_BOARD_THICKNESS_MM
+    ) {
       pairedThicknesses.push(rawThick)
     } else if (
-      item.rimThickness >= MIN_BOARD_THICKNESS_MM &&
-      item.rimThickness <= MAX_BOARD_THICKNESS_MM
+      item.rimThickness >= MIN_COMPOUND_BOARD_THICKNESS_MM &&
+      item.rimThickness <= MAX_COMPOUND_BOARD_THICKNESS_MM
     ) {
       pairedThicknesses.push(item.rimThickness)
     }
@@ -1676,9 +2636,9 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     }
 
     const rawThick = b.pMax - b.pMin
-    const isSingleFaceShell = rawThick < MIN_BOARD_THICKNESS_MM
+    const isSingleFaceShell = rawThick < MIN_COMPOUND_BOARD_THICKNESS_MM
     const thickness =
-      !isSingleFaceShell && rawThick <= MAX_BOARD_THICKNESS_MM
+      !isSingleFaceShell && rawThick <= MAX_COMPOUND_BOARD_THICKNESS_MM
         ? rawThick
         : item.rimThickness || inferredThickness
     const rawShellPlane = (b.pMin + b.pMax) * 0.5
@@ -1856,14 +2816,18 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     })
   }
 
-  // 5. Check for cabinet feet / legs attached below the lowest horizontal panel of this carcass
-  const extractedHardware = []
+  // 5. Check for remaining unclaimed rectilinear cabinet feet / legs attached below the lowest horizontal panel
   const yBoards = extractedBoards.filter((b) => b.axis === 'Y')
   if (yBoards.length > 0) {
     const lowestBoardMinY = Math.min(...yBoards.map((b) => b.pMin))
     if (lowestBoardMinY - parentWorldBox.min.y > 12) {
       const subBaseTriIndices = allTriRecords
-        .filter((tr) => tr.cy < lowestBoardMinY - 1.5 && tr.yMax <= lowestBoardMinY + 2.0)
+        .filter(
+          (tr) =>
+            !claimedByOrnament[tr.t] &&
+            tr.cy < lowestBoardMinY - 1.5 &&
+            tr.yMax <= lowestBoardMinY + 2.0
+        )
         .map((tr) => tr.t)
 
       if (subBaseTriIndices.length >= 4) {
@@ -2090,6 +3054,16 @@ function deduplicateAndMergeRedundantPanels(meshes, assemblyBox) {
       if (secondary.discard || primary.axis !== secondary.axis) continue
 
       if (secondary.mesh.userData?.preservedNonRectGeometry) {
+        continue
+      }
+
+      // Never merge Glass inserts with Wood doors/frames or distinct named OBJ groups
+      if (
+        Boolean(primary.mesh.userData?.isGlass) !==
+          Boolean(secondary.mesh.userData?.isGlass) ||
+        Boolean(primary.mesh.userData?.isDoor) !==
+          Boolean(secondary.mesh.userData?.isDoor)
+      ) {
         continue
       }
 
@@ -2685,6 +3659,9 @@ export function normalizeLoadedCabinetModel(loadedModel) {
     clonedGeo.computeBoundingBox()
 
     const rawName = mesh.name || mesh.parent?.name || ''
+    const rawMaterialName = Array.isArray(mesh.material)
+      ? mesh.material.map((m) => m?.name || '').filter(Boolean).join(' ')
+      : mesh.material?.name || ''
     const parentNode = mesh.parent || null
     const isNamedSubGroup =
       parentNode &&
@@ -2703,6 +3680,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
       },
       geometry: clonedGeo,
       rawName,
+      rawMaterialName,
       localUnrotatedDims,
       info: inspectGeometryCharacteristics(clonedGeo, localUnrotatedDims),
     })
@@ -2720,6 +3698,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
       preparedMeshes.push({
         geometry: entry.geometry,
         rawName: entry.rawName,
+        rawMaterialName: entry.rawMaterialName,
         localUnrotatedDims: entry.localUnrotatedDims,
       })
       return
@@ -2736,6 +3715,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
       preparedMeshes.push({
         geometry: s.geometry,
         rawName: s.rawName,
+        rawMaterialName: s.rawMaterialName,
         localUnrotatedDims: s.localUnrotatedDims,
       })
       continue
@@ -2744,6 +3724,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
     const hasCurvedOrn = siblings.some((s) => s.info.isCurvedOrnament)
     const hasRectSheetOrCarcass = siblings.some((s) => {
       if (s.info.isZeroThickness || s.info.isCurvedOrnament) return false
+      if (s.info.isCompoundAssembly) return true
       const k = evaluateMeshGeometryKind(s.info.dx, s.info.dy, s.info.dz).kind
       return k === 'flat_board' || k === 'compound_carcass'
     })
@@ -2774,6 +3755,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
         preparedMeshes.push({
           geometry: mergedWorld,
           rawName: siblings[0].rawName,
+          rawMaterialName: siblings[0].rawMaterialName,
           localUnrotatedDims: mergedLocalDims,
         })
       }
@@ -2802,7 +3784,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
         !s.info.isZeroThickness &&
         !s.info.isCurvedOrnament &&
         !s.info.isRectilinearBoard &&
-        k === 'compound_carcass'
+        (k === 'compound_carcass' || s.info.isCompoundAssembly)
       ) {
         carcassSiblings.push(s)
         return
@@ -2822,6 +3804,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
         preparedMeshes.push({
           geometry: mergedCarcass,
           rawName: carcassSiblings[0].rawName,
+          rawMaterialName: carcassSiblings[0].rawMaterialName,
           localUnrotatedDims: null,
           keepMergedCompound: true,
         })
@@ -2831,6 +3814,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
         preparedMeshes.push({
           geometry: s.geometry,
           rawName: s.rawName,
+          rawMaterialName: s.rawMaterialName,
           localUnrotatedDims: s.localUnrotatedDims,
         })
       })
@@ -2840,6 +3824,7 @@ export function normalizeLoadedCabinetModel(loadedModel) {
       preparedMeshes.push({
         geometry: s.geometry,
         rawName: s.rawName,
+        rawMaterialName: s.rawMaterialName,
         localUnrotatedDims: s.localUnrotatedDims,
       })
     })
@@ -2926,90 +3911,142 @@ export function normalizeLoadedCabinetModel(loadedModel) {
 
   // 3. Evaluate each mesh dynamically
   preparedMeshes.forEach(
-    ({ geometry, rawName, localUnrotatedDims, keepMergedCompound }) => {
+    ({ geometry, rawName, rawMaterialName = '', localUnrotatedDims, keepMergedCompound }) => {
+      const isGlassGroup =
+        /\bglass\b|glazing/i.test(rawName || '') ||
+        /\bglass\b|glazing/i.test(rawMaterialName || '')
+      const isDoorGroup = !isGlassGroup && /\bdoor\b/i.test(rawName || '')
       const islands = keepMergedCompound
         ? [geometry]
         : splitDisconnectedGeometryIslands(geometry, 4)
-    const hasMultipleIslands = islands.length > 1
+      const hasMultipleIslands = islands.length > 1
 
-    islands.forEach((islGeo) => {
-      const effectiveLocalDims = hasMultipleIslands ? null : localUnrotatedDims
-      const info = inspectGeometryCharacteristics(islGeo, effectiveLocalDims)
+      islands.forEach((islGeo) => {
+        const effectiveLocalDims = hasMultipleIslands ? null : localUnrotatedDims
+        const info = inspectGeometryCharacteristics(islGeo, effectiveLocalDims)
 
-      // 3a. Ignore/discard any mesh whose true thickness is < 2 mm or has zero 3D volume
-      if (info.isZeroThickness) {
-        return
-      }
+        // 3a. Ignore/discard any mesh whose true thickness is < 2 mm or has zero 3D volume
+        if (info.isZeroThickness) {
+          return
+        }
 
-      // 3b. Curved, cylindrical, or complex non-rectilinear ornament (> 36 tris with curved normals)
-      if (info.isCurvedOrnament) {
-        registerSpecialOrOrnamentMesh(islGeo, rawName, effectiveLocalDims)
-        return
-      }
+        // 3a-bis. Preserve thin flat arched/cutout Door & Glass panels (`minDim <= 30 mm`)
+        //         as distinct polygon sheet panels — NEVER convert to BoxGeometry, NEVER
+        //         subdivide into fake rectangular sub-panels, and NEVER tag as ornament.
+        if (
+          (isGlassGroup || isDoorGroup) &&
+          info.thickness <= 30.5 &&
+          info.width >= MIN_SHEET_WIDTH_MM &&
+          info.length >= MIN_SHEET_LENGTH_MM &&
+          info.orthogonalAreaRatio >= 0.45
+        ) {
+          islGeo.computeBoundingBox()
+          const sBox = islGeo.boundingBox
+          if (!sBox) return
+          const geomCenter = new THREE.Vector3()
+          sBox.getCenter(geomCenter)
+          const finalGeometry = cleanGeometryForCrispEdges(islGeo)
+          finalGeometry.translate(-geomCenter.x, -geomCenter.y, -geomCenter.z)
+          finalGeometry.computeVertexNormals()
+          finalGeometry.computeBoundingBox()
 
-      const evalResult = evaluateMeshGeometryKind(info.dx, info.dy, info.dz)
-      if (evalResult.kind === 'zero_thickness') {
-        return
-      }
+          const mesh = new THREE.Mesh(finalGeometry)
+          mesh.position.copy(geomCenter)
+          mesh.name = rawName
+          mesh.userData = {
+            rawOriginalName: rawName,
+            rawMaterialName,
+            isGlass: isGlassGroup,
+            isDoor: isDoorGroup,
+            detectedMaterial: isGlassGroup ? 'Glass' : null,
+            wasDecomposed: false,
+            preservedNonRectGeometry: true,
+            subPanels: null,
+            isHardware: false,
+            isOrnament: false,
+            localDimensionsMm: { dx: info.dx, dy: info.dy, dz: info.dz },
+          }
+          loadedModel.add(mesh)
+          candidatePanelMeshes.push(mesh)
+          return
+        }
 
-      // 3c. Small sub-threshold blocks or cabinet feet
-      if (evalResult.kind === 'hardware_or_foot' && !info.isRectilinearBoard) {
-        registerSpecialOrOrnamentMesh(islGeo, rawName, effectiveLocalDims)
-        return
-      }
-
-      // 3d. Compound Multi-Board Carcass (`dx > 50 && dy > 50 && dz > 50` and not a flat board)
-      if (evalResult.kind === 'compound_carcass' && !info.isRectilinearBoard) {
-        islGeo.computeBoundingBox()
-        const box = islGeo.boundingBox
-        const { boards, hardware } = decomposeCompoundGeometry(islGeo, box, 18)
-        if (boards.length === 0 && hardware.length === 0) {
+        // 3b. Curved, cylindrical, or complex non-rectilinear ornament (> 36 tris with curved normals)
+        //     NOTE: Large compound assemblies (`minDim > 35 mm` with `>= 40%` orthogonal area)
+        //     have `info.isCurvedOrnament === false` so they ALWAYS decompose first in Step 3d!
+        if (info.isCurvedOrnament) {
           registerSpecialOrOrnamentMesh(islGeo, rawName, effectiveLocalDims)
           return
         }
 
-        boards.forEach((board) => {
-          const bInfo = inspectGeometryCharacteristics(board.geometry)
-          if (bInfo.isZeroThickness) return
-          const panelMesh = new THREE.Mesh(board.geometry)
-          panelMesh.position.copy(board.position)
-          panelMesh.name = rawName
-          panelMesh.userData = {
-            rawOriginalName: rawName,
-            parentCompoundBox: board.parentBox,
-            panelAxis: board.axis,
-            wasDecomposed: true,
-            isSingleFaceShell: Boolean(board.isSingleFaceShell),
-            shellPlane: board.shellPlane ?? null,
-            preservedNonRectGeometry: Boolean(board.preservedNonRectGeometry),
-            subPanels: board.subPanels || null,
-            isHardware: false,
-            isOrnament: false,
-            localDimensionsMm: { dx: bInfo.dx, dy: bInfo.dy, dz: bInfo.dz },
-          }
-          loadedModel.add(panelMesh)
-          candidatePanelMeshes.push(panelMesh)
-        })
+        const evalResult = evaluateMeshGeometryKind(info.dx, info.dy, info.dz)
+        if (evalResult.kind === 'zero_thickness') {
+          return
+        }
 
-        hardware.forEach((hw) => {
-          const hwInfo = inspectGeometryCharacteristics(hw.geometry)
-          if (hwInfo.isZeroThickness) return
-          const hwMesh = new THREE.Mesh(hw.geometry)
-          hwMesh.position.copy(hw.position)
-          hwMesh.name = rawName
-          hwMesh.userData = {
-            rawOriginalName: rawName,
-            isHardware: true,
-            isOrnament: Boolean(hw.isCurvedOrnament && !hwInfo.isRectilinearBoard),
-            isRectilinearBoard: hwInfo.isRectilinearBoard,
-            dimensionsMm: { dx: hwInfo.dx, dy: hwInfo.dy, dz: hwInfo.dz },
-            localDimensionsMm: { dx: hwInfo.dx, dy: hwInfo.dy, dz: hwInfo.dz },
+        // 3c. Small sub-threshold blocks or cabinet feet
+        if (evalResult.kind === 'hardware_or_foot' && !info.isRectilinearBoard) {
+          registerSpecialOrOrnamentMesh(islGeo, rawName, effectiveLocalDims)
+          return
+        }
+
+        // 3d. Compound Multi-Board Carcass (`minDim > 35 mm`, orthogonal area >= 40% or compound_carcass)
+        if (
+          (evalResult.kind === 'compound_carcass' || info.isCompoundAssembly) &&
+          !info.isRectilinearBoard
+        ) {
+          islGeo.computeBoundingBox()
+          const box = islGeo.boundingBox
+          const { boards, hardware } = decomposeCompoundGeometry(islGeo, box, 18)
+          if (boards.length === 0 && hardware.length === 0) {
+            registerSpecialOrOrnamentMesh(islGeo, rawName, effectiveLocalDims)
+            return
           }
-          loadedModel.add(hwMesh)
-          hardwareMeshes.push(hwMesh)
-        })
-        return
-      }
+
+          boards.forEach((board) => {
+            const bInfo = inspectGeometryCharacteristics(board.geometry)
+            if (bInfo.isZeroThickness) return
+            const panelMesh = new THREE.Mesh(board.geometry)
+            panelMesh.position.copy(board.position)
+            panelMesh.name = rawName
+            panelMesh.userData = {
+              rawOriginalName: rawName,
+              rawMaterialName,
+              parentCompoundBox: board.parentBox,
+              panelAxis: board.axis,
+              wasDecomposed: true,
+              isSingleFaceShell: Boolean(board.isSingleFaceShell),
+              shellPlane: board.shellPlane ?? null,
+              preservedNonRectGeometry: Boolean(board.preservedNonRectGeometry),
+              subPanels: board.subPanels || null,
+              isHardware: false,
+              isOrnament: false,
+              localDimensionsMm: { dx: bInfo.dx, dy: bInfo.dy, dz: bInfo.dz },
+            }
+            loadedModel.add(panelMesh)
+            candidatePanelMeshes.push(panelMesh)
+          })
+
+          hardware.forEach((hw) => {
+            const hwInfo = inspectGeometryCharacteristics(hw.geometry)
+            if (hwInfo.isZeroThickness) return
+            const hwMesh = new THREE.Mesh(hw.geometry)
+            hwMesh.position.copy(hw.position)
+            hwMesh.name = rawName
+            hwMesh.userData = {
+              rawOriginalName: rawName,
+              rawMaterialName,
+              isHardware: true,
+              isOrnament: Boolean(hw.isCurvedOrnament && !hwInfo.isRectilinearBoard),
+              isRectilinearBoard: hwInfo.isRectilinearBoard,
+              dimensionsMm: { dx: hwInfo.dx, dy: hwInfo.dy, dz: hwInfo.dz },
+              localDimensionsMm: { dx: hwInfo.dx, dy: hwInfo.dy, dz: hwInfo.dz },
+            }
+            loadedModel.add(hwMesh)
+            hardwareMeshes.push(hwMesh)
+          })
+          return
+        }
 
       // 3e. Flat planar board (`thickness <= 25 mm`):
       //     Check if it is an L-shaped or stepped non-rectangular panel (`faceFillRatio < 0.85`).
@@ -3219,14 +4256,16 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
       })
     }
 
-    // Only trim axis-aligned rectangular sheet boards (never curved ornaments or L-shaped non-rect meshes)
+    // Only trim axis-aligned rectangular sheet boards (never curved ornaments, glass inserts, arched doors, or L-shaped non-rect meshes)
     const canTrim =
       !mesh.userData?.isHardware &&
       !mesh.userData?.isOrnament &&
+      !mesh.userData?.isGlass &&
+      !mesh.userData?.isDoor &&
       !mesh.userData?.preservedNonRectGeometry &&
       !(Array.isArray(mesh.userData?.subPanels) && mesh.userData.subPanels.length > 1) &&
       minExtent >= MIN_VALID_THICKNESS_MM &&
-      minExtent <= MAX_BOARD_THICKNESS_MM + 2.0
+      minExtent <= MAX_COMPOUND_BOARD_THICKNESS_MM + 2.0
 
     const sortedOrig = [size.x, size.y, size.z]
       .map((v) => Math.max(2, Math.round(v)))
@@ -3628,8 +4667,16 @@ export function classifyCabinetPanels(loadedModel, options = {}) {
     let role = 'Shelf'
     let axisType = 'horizontal' // 'horizontal' | 'vertical' | 'facing'
 
+    // 0. Explicit Glass Panel / Insert or Door group override
+    if (child.userData?.isGlass) {
+      axisType = 'facing'
+      role = 'Glass Panel / Insert'
+    } else if (child.userData?.isDoor) {
+      axisType = 'facing'
+      role = 'Front Face / Door'
+    }
     // 1. Horizontal panel (Y is thin axis)
-    if (worldDy <= worldDx && worldDy <= worldDz) {
+    else if (worldDy <= worldDx && worldDy <= worldDz) {
       axisType = 'horizontal'
       const minPlanarW = Math.min(worldDx, worldDz)
       const isNarrowStretcher = minPlanarW <= 150 / scaleFactor
@@ -3753,6 +4800,8 @@ export function classifyCabinetPanels(loadedModel, options = {}) {
     } else {
       if (role === 'Back Panel') {
         explodeDir.set(0, 0, -1)
+      } else if (role === 'Glass Panel / Insert') {
+        explodeDir.set(0, 0, 1.45)
       } else if (
         role === 'Front Face / Door' ||
         role === 'Drawer Panel' ||
@@ -3774,6 +4823,9 @@ export function classifyCabinetPanels(loadedModel, options = {}) {
       dz,
       role,
       axisType,
+      isGlass: Boolean(child.userData?.isGlass),
+      isDoor: Boolean(child.userData?.isDoor),
+      detectedMaterial: child.userData?.detectedMaterial || null,
       isOrnament: false,
       autoAdjusted: Boolean(child.userData?.autoAdjusted),
       adjustmentNote: child.userData?.adjustmentNote || '',
@@ -3796,6 +4848,10 @@ export function classifyCabinetPanels(loadedModel, options = {}) {
   shelfRecords.sort((a, b) => a.panelCenter.y - b.panelCenter.y)
   shelfRecords.forEach((shelfRec, idx) => {
     shelfRec.role = shelfRecords.length === 1 ? 'Shelf #1' : `Shelf #${idx + 1}`
+    if (shelfRecords.length > 1) {
+      const frac = idx / (shelfRecords.length - 1) - 0.5 // -0.5 .. +0.5
+      shelfRec.explodeDir.set(0, frac * 0.9, 0.35)
+    }
   })
 
   // Sort vertical dividers by ascending `panelCenter.x`
@@ -3886,7 +4942,11 @@ export function classifyCabinetPanels(loadedModel, options = {}) {
     const dir = hwCenter.clone().sub(assemblyCenter)
     const explodeDir =
       dynamicRoleName === 'Cabinet Foot / Leg'
-        ? new THREE.Vector3(0, -0.85, 0)
+        ? new THREE.Vector3(
+            dir.x >= 0 ? 0.38 : -0.38,
+            -0.95,
+            dir.z >= 0 ? 0.38 : -0.38
+          )
         : dir.lengthSq() > 1
         ? dir.normalize().multiplyScalar(0.6)
         : new THREE.Vector3(0, 0.5, 0.5)

@@ -316,6 +316,7 @@ export function getPartRoleFamily(part) {
   const raw = String(part?.panelRole || part?.part || '').trim().toLowerCase()
   if (part?.isOrnament) return raw ? `ornament::${raw}` : 'ornament'
   if (!raw) return 'panel'
+  if (raw.includes('glass') || raw.includes('glazing')) return 'glass'
   if (raw.includes('stretcher') || raw.includes('rail') || raw.includes('valance')) {
     return 'stretcher'
   }
