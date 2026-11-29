@@ -106,6 +106,7 @@ export default function CuttingListTable({
   onResetCutProgress,
   onMobileInspectPart,
   onMobileEditPart,
+  onGoToJobs,
 }) {
   const activeUnit = normalizeUnitCode(unit)
   const partsCount = Array.isArray(parts) ? parts.length : 0
@@ -474,7 +475,10 @@ export default function CuttingListTable({
     return indexed
   }, [parts, sortConfig])
 
-  const contextTitle = isConsolidated
+  const isZeroJobsSelected = selectedJobsCount === 0
+  const contextTitle = isZeroJobsSelected
+    ? '0 Active Jobs'
+    : isConsolidated
     ? `Consolidated (${selectedJobsCount} ${selectedJobsCount === 1 ? 'Job' : 'Jobs'})`
     : selectedJobsCount > 1
     ? `${selectedJobsCount} Active Jobs`
@@ -578,7 +582,9 @@ export default function CuttingListTable({
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold border truncate max-w-[190px] sm:max-w-[260px] ${
-                  isConsolidated
+                  isZeroJobsSelected
+                    ? 'bg-zinc-100 dark:bg-zinc-800/80 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700'
+                    : isConsolidated
                     ? 'bg-[#FACC15] text-zinc-950 border-[#EAB308]'
                     : 'bg-[#111827] dark:bg-zinc-800 text-[#FACC15] border-zinc-700'
                 }`}
@@ -676,11 +682,30 @@ export default function CuttingListTable({
                   <Layers className="w-5 h-5 text-zinc-400 dark:text-[#FACC15]/70" />
                 </div>
                 <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">
-                  No parts loaded in the active Cutting List
+                  {isZeroJobsSelected
+                    ? 'No projects selected'
+                    : 'No parts loaded in the active Cutting List'}
                 </p>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                  Open the <strong className="text-zinc-800 dark:text-zinc-200">Jobs &amp; Upload</strong> tab to select a project or scan a cutlist.
+                  {isZeroJobsSelected ? (
+                    <>
+                      Open the <strong className="text-zinc-800 dark:text-zinc-200">Jobs &amp; Upload</strong> tab to select a project or upload a CAD/OCR file.
+                    </>
+                  ) : (
+                    <>
+                      Open the <strong className="text-zinc-800 dark:text-zinc-200">Jobs &amp; Upload</strong> tab to select a project or scan a cutlist.
+                    </>
+                  )}
                 </p>
+                {isZeroJobsSelected && onGoToJobs && (
+                  <button
+                    type="button"
+                    onClick={onGoToJobs}
+                    className="mt-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-[#FACC15] hover:bg-[#EAB308] text-zinc-950 border-2 border-zinc-950 shadow-[0_2px_0_#18181B] active:translate-y-[1px] active:shadow-none dark:border-yellow-200/70 dark:shadow-[0_2px_10px_rgba(250,204,21,0.3)] transition-all cursor-pointer"
+                  >
+                    Go to Jobs &amp; Upload
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -893,7 +918,7 @@ export default function CuttingListTable({
   }
 
   return (
-    <div className="bg-white dark:bg-[#14171F] rounded-2xl border border-gray-200 dark:border-zinc-800 shadow-sm p-4 h-full lg:max-h-[max(736px,calc(100vh-142px))] flex flex-col flex-1 transition-colors">
+    <div className="bg-white dark:bg-[#14171F] rounded-2xl border border-gray-200 dark:border-zinc-800 shadow-sm p-4 h-full flex flex-col flex-1 min-h-0 transition-colors">
       {/* Single Compact Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-gray-100 dark:border-zinc-800 px-1">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -904,7 +929,9 @@ export default function CuttingListTable({
           {/* Active Project / Consolidated Mode Badge */}
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-extrabold border ${
-              isConsolidated
+              isZeroJobsSelected
+                ? 'bg-zinc-100 dark:bg-zinc-800/80 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700'
+                : isConsolidated
                 ? 'bg-[#FACC15] text-zinc-950 border-[#EAB308]'
                 : 'bg-[#111827] dark:bg-zinc-800 text-[#FACC15] border-zinc-700'
             }`}
@@ -1022,11 +1049,14 @@ export default function CuttingListTable({
                       <Layers className="w-5 h-5 text-zinc-400 dark:text-[#FACC15]/70" />
                     </div>
                     <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">
-                      No parts loaded in the active Cutting List
+                      {isZeroJobsSelected
+                        ? 'No projects selected'
+                        : 'No parts loaded in the active Cutting List'}
                     </p>
                     <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      Select a project in the left sidebar or upload a 3D CAD / OCR
-                      sheet to generate the cutting list.
+                      {isZeroJobsSelected
+                        ? 'Check one or more jobs in the Projects sidebar or upload a CAD/OCR file to populate the Cutting List.'
+                        : 'Select a project in the left sidebar or upload a 3D CAD / OCR sheet to generate the cutting list.'}
                     </p>
                   </div>
                 </td>

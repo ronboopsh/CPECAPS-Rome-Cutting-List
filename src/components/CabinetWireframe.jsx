@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import { ColladaLoader } from 'three/addons/loaders/ColladaLoader.js'
-import { Layers, Search, RefreshCw, Maximize2, Minimize2 } from 'lucide-react'
+import { Box, Layers, Search, RefreshCw, Maximize2, Minimize2 } from 'lucide-react'
 import { formatDimensionByUnit, normalizeUnitCode } from '../utils/exporter'
 import {
   classifyCabinetPanels,
@@ -585,13 +585,23 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
   const explodeProgressRef = useRef(0)
   const explodeAnimFrameRef = useRef(null)
 
+  const hasActiveProject = Boolean(activeProjectId)
   const [hoveredPanel, setHoveredPanel] = useState(null)
-  const [modelStatusInfo, setModelStatusInfo] = useState({
-    kind: 'preset',
-    title: PRESET_CONFIGS.kitchen.title,
-    bounds: PRESET_CONFIGS.kitchen.bounds,
-  })
-  const [modelBoundsSummary, setModelBoundsSummary] = useState(PRESET_CONFIGS.kitchen.bounds)
+  const [modelStatusInfo, setModelStatusInfo] = useState(() =>
+    activeProjectId
+      ? {
+          kind: 'preset',
+          title: PRESET_CONFIGS.kitchen.title,
+          bounds: PRESET_CONFIGS.kitchen.bounds,
+        }
+      : {
+          kind: 'empty',
+          text: '',
+        }
+  )
+  const [modelBoundsSummary, setModelBoundsSummary] = useState(
+    activeProjectId ? PRESET_CONFIGS.kitchen.bounds : { w: 0, d: 0, h: 0 }
+  )
 
   // SketchUp 3D Warehouse Fullscreen Toolbar & 3D Tape Measure state
   const [activeTool, setActiveTool] = useState('select')
@@ -1153,7 +1163,9 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     // 1. Normalize units to mm, decompose compound meshes (`minDim > 25 mm`), and merge redundant top faces
     const { meshes: normalizedMeshes } = normalizeLoadedCabinetModel(loadedObject)
     if (normalizedMeshes.length === 0) {
-      buildProceduralPreset(presetType)
+      if (activeProjectIdRef.current) {
+        buildProceduralPreset(presetType)
+      }
       return
     }
 
@@ -1873,7 +1885,9 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     controls.update()
     controlsRef.current = controls
 
-    buildProceduralPreset(presetType)
+    if (activeProjectIdRef.current) {
+      buildProceduralPreset(presetType)
+    }
 
     const raycaster = new THREE.Raycaster()
     const mouse = new THREE.Vector2()
@@ -1941,6 +1955,10 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     }
 
     const handlePointerMove = (e) => {
+      if (!activeProjectIdRef.current || meshListRef.current.length === 0) {
+        setHoveredPanel(null)
+        return
+      }
       const expanded = isExpandedRef.current
       const tool = activeToolRef.current
 
@@ -2008,6 +2026,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     }
 
     const handlePointerUp = (e) => {
+      if (!activeProjectIdRef.current || meshListRef.current.length === 0) return
       const expanded = isExpandedRef.current
       const tool = activeToolRef.current
 
@@ -2067,6 +2086,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     }
 
     const handleDoubleClick = (e) => {
+      if (!activeProjectIdRef.current || meshListRef.current.length === 0) return
       if (
         isExpandedRef.current &&
         (activeToolRef.current === 'measure' || activeToolRef.current === 'pan')
@@ -2274,11 +2294,27 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
   // 2. Per-Project 3D Viewport Synchronization
   useEffect(() => {
     clearMeasurement()
+    setHoveredPanel(null)
+
+    if (!activeProjectId) {
+      if (cabinetGroupRef.current) {
+        clearGroup(cabinetGroupRef.current)
+      }
+      meshListRef.current = []
+      isCustomModelRef.current = false
+      explodeProgressRef.current = 0
+      setExplodeProgress(0)
+      setModelBoundsSummary({ w: 0, d: 0, h: 0 })
+      setModelStatusInfo({ kind: 'empty', text: '' })
+      return
+    }
+
     if (!modelUrl && !modelFile) {
       buildProceduralPreset(presetType)
       return
     }
 
+    const expectedProjectId = activeProjectId
     const fileName =
       modelFile?.name ||
       (typeof modelUrl === 'string' ? modelUrl.split('/').pop() : '') ||
@@ -2305,6 +2341,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       colladaLoader.load(
         modelUrl,
         (collada) => {
+          if (activeProjectIdRef.current !== expectedProjectId) return
           if (collada && collada.scene) {
             mountLoadedModel(collada.scene, fileName)
           } else {
@@ -2313,6 +2350,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
         },
         undefined,
         () => {
+          if (activeProjectIdRef.current !== expectedProjectId) return
           buildProceduralPreset(presetType)
         }
       )
@@ -2324,10 +2362,12 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       objLoader.load(
         modelUrl,
         (objGroup) => {
+          if (activeProjectIdRef.current !== expectedProjectId) return
           mountLoadedModel(objGroup, fileName)
         },
         undefined,
         () => {
+          if (activeProjectIdRef.current !== expectedProjectId) return
           buildProceduralPreset(presetType)
         }
       )
@@ -2337,6 +2377,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     if (modelFile instanceof File && (isDae || isObj)) {
       const reader = new FileReader()
       reader.onload = (ev) => {
+        if (activeProjectIdRef.current !== expectedProjectId) return
         const text = ev.target?.result
         if (typeof text !== 'string') return
         if (isDae) {
@@ -2352,7 +2393,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     }
 
     buildProceduralPreset(presetType)
-  }, [modelUrl, modelFile, presetType])
+  }, [activeProjectId, modelUrl, modelFile, presetType])
 
   // 3. Sync Two-Way Selection Highlighting (and clear stale hover preview on selection change)
   useEffect(() => {
@@ -2564,8 +2605,23 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       {/* Interactive Three.js WebGL Canvas */}
       <canvas ref={canvasRef} className="w-full h-full block outline-none" />
 
+      {/* Clean Industrial 0-Project Empty State Overlay */}
+      {!hasActiveProject && (
+        <div className="absolute inset-0 z-20 bg-[#111827] flex flex-col items-center justify-center text-center px-6 py-5">
+          <div className="w-11 h-11 rounded-xl bg-zinc-800/90 border border-zinc-700 flex items-center justify-center mb-3">
+            <Box className="w-5 h-5 text-[#FACC15]" />
+          </div>
+          <p className="text-sm font-extrabold text-zinc-100 tracking-tight">
+            No Project Selected
+          </p>
+          <p className="mt-1.5 text-xs text-zinc-400 leading-relaxed max-w-xs">
+            Select a project or upload a 3D CAD file to inspect in 3D.
+          </p>
+        </div>
+      )}
+
       {/* 3D Tape Measure 2D Projected SVG & Live Distance Pill (Fullscreen only) */}
-      {isExpanded && (
+      {hasActiveProject && isExpanded && (
         <>
           <svg
             className="absolute inset-0 w-full h-full pointer-events-none z-10"
@@ -2614,7 +2670,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* SketchUp 3D Warehouse Left Vertical Toolbar (Fullscreen only) */}
-      {isExpanded && (
+      {hasActiveProject && isExpanded && (
         <div
           role="toolbar"
           aria-label="3D Preview Fullscreen Tools"
@@ -2674,6 +2730,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* Top-Left HUD Badge: Active Model & Controls Hint */}
+      {hasActiveProject && (
       <div className="absolute top-2.5 left-2.5 pointer-events-none flex flex-col gap-1 max-w-[46%] sm:max-w-[52%]">
         <div className="inline-flex items-center gap-1.5 bg-zinc-900/90 border border-zinc-700 text-zinc-200 px-2 py-1 rounded-md text-[11px] sm:text-[10px] font-semibold shadow-xs max-w-full">
           <span className="w-2 h-2 rounded-full bg-[#FACC15] shrink-0 inline-block" />
@@ -2710,9 +2767,10 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           </>
         )}
       </div>
+      )}
 
       {/* Bottom-Center Compact Tape Measure Readout Bar (Fullscreen when active/locked) */}
-      {isExpanded && measurementInfo && (
+      {hasActiveProject && isExpanded && measurementInfo && (
         <div className="absolute bottom-14 lg:bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-zinc-950/92 border border-[#FACC15] text-zinc-100 px-2.5 py-1 rounded-lg text-[10.5px] font-mono shadow-lg whitespace-nowrap">
           <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#FACC15]">
             {measurementInfo.locked ? (
@@ -2748,7 +2806,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* Top-Right HUD Dimension Callout for Active/Hovered Part */}
-      {(hoveredPanel || selectedPart) && (
+      {hasActiveProject && (hoveredPanel || selectedPart) && (
         <div className="absolute top-2.5 right-2.5 pointer-events-none bg-zinc-950/90 border border-[#FACC15] text-zinc-100 px-2 py-1 rounded-lg text-[11px] sm:text-[10.5px] shadow-md max-w-[46%] sm:max-w-[48%]">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-[9px] font-extrabold uppercase tracking-wider text-[#FACC15] truncate">
@@ -2782,7 +2840,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* Bottom-Left Overall Cabinet Dimension Reference Pill (Fullscreen only to prevent overlap with Explode controls) */}
-      {isExpanded && (
+      {hasActiveProject && isExpanded && (
         <div className="absolute bottom-3 left-3 pointer-events-none hidden sm:flex items-center gap-1.5 bg-zinc-900/85 border border-zinc-700 text-zinc-300 px-2.5 py-1 rounded-md text-[10.5px] font-mono">
           <span>W: {fmt(modelBoundsSummary.w)}</span>
           <span className="text-zinc-600">·</span>
@@ -2793,6 +2851,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* Bottom-Right Floating Action Capsule (Explode, Focus/Zoom, Reset, Expand/Minimize) */}
+      {hasActiveProject && (
       <div
         className={`absolute bottom-3 right-3 flex items-center gap-2 z-10 ${
           isExpanded ? 'pb-[env(safe-area-inset-bottom)]' : ''
@@ -2851,6 +2910,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
           </button>
         )}
       </div>
+      )}
     </div>
   )
 })

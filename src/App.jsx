@@ -51,7 +51,33 @@ import { uploadOcrImageApi } from './utils/api'
 export const LOGO_IMAGE_PATH = '/logo.png'
 export const PREFER_CUSTOM_LOGO_PNG = false
 
-const INITIAL_SELECTED_JOBS = ['Job #1', 'Job #2']
+const INITIAL_SELECTED_JOBS = []
+
+function clonePresetSchedules() {
+  const cloned = {}
+  for (const [jobId, proj] of Object.entries(PROJECT_SCHEDULES)) {
+    cloned[jobId] = {
+      ...proj,
+      parts: Array.isArray(proj.parts)
+        ? proj.parts.map((p) => ({
+            ...p,
+            meshUuids: Array.isArray(p.meshUuids) ? [...p.meshUuids] : [],
+            source_jobs: Array.isArray(p.source_jobs) ? [...p.source_jobs] : [jobId],
+          }))
+        : [],
+    }
+  }
+  return cloned
+}
+
+function getMaxJobNumber(projectMap) {
+  return Math.max(
+    0,
+    ...Object.keys(projectMap || {}).map(
+      (k) => parseInt(String(k).replace(/\D/g, ''), 10) || 0
+    )
+  )
+}
 
 export default function App() {
   // Responsive breakpoint hook: true on `< 1024px` (mobile/tablet), false on desktop
@@ -102,18 +128,26 @@ export default function App() {
   const [unit, setUnit] = useState('mm')
 
   // Dynamic Projects map — each project holds its own `modelFile`, `modelUrl`, and `presetType`
-  const [projects, setProjects] = useState(PROJECT_SCHEDULES)
-  const [activeProjectId, setActiveProjectId] = useState('Job #1')
+  const [projects, setProjects] = useState(() => clonePresetSchedules())
+  const [activeProjectId, setActiveProjectId] = useState(null)
 
-  // Multi-Project Cutlist Aggregator & Rip Sorter state
+  // Multi-Project Cutlist Aggregator & Rip Sorter state (starts cleanly at 0 active jobs)
   const [selectedJobs, setSelectedJobs] = useState(INITIAL_SELECTED_JOBS)
   const [isConsolidated, setIsConsolidated] = useState(false)
   const [isRipSorted, setIsRipSorted] = useState(false)
   const [aggregationStats, setAggregationStats] = useState(null)
 
-  // Cutting list state (trimmed down: starts empty until user selects/consolidates/adds/uploads)
+  // Cutting list state (starts empty until user selects/adds/uploads a project)
   const [parts, setParts] = useState([])
   const [selectedId, setSelectedId] = useState(null)
+
+  // Monotonic job number counter prevents `Job #N` ID collisions after deleting earlier projects
+  const nextJobNumberRef = useRef(getMaxJobNumber(PROJECT_SCHEDULES))
+  const allocateNextJobNumber = (currentProjects) => {
+    const next = Math.max(getMaxJobNumber(currentProjects), nextJobNumberRef.current) + 1
+    nextJobNumberRef.current = next
+    return next
+  }
 
   // Dual Upload Card state: 'cad' | 'ocr'
   const [uploadMode, setUploadMode] = useState('cad')
@@ -161,35 +195,186 @@ export default function App() {
   const formatDim = (mmValue) => formatDimensionByUnit(mmValue, unit)
 
   // ==========================================================================
-  // MODULE 1 HANDLERS: MULTI-PROJECT SELECTOR, CONSOLIDATE & RIP SORTER
+  // MODULE 1 HANDLERS: MULTI-PROJECT SELECTOR, DELETION, CONSOLIDATE & RIP SORTER
   // ==========================================================================
   const handleToggleJob = (jobId) => {
+    if (!projects[jobId]) return
     const exists = selectedJobs.includes(jobId)
-    const nextJobs = exists
+    const nextSelected = exists
       ? selectedJobs.filter((id) => id !== jobId)
       : [...selectedJobs, jobId]
-    const finalJobs = nextJobs.length > 0 ? nextJobs : [jobId]
-    const nextActiveId = finalJobs.includes(jobId)
-      ? jobId
-      : finalJobs[finalJobs.length - 1]
 
-    setSelectedJobs(finalJobs)
+    // Allow deselecting down to 0 active jobs cleanly
+    if (nextSelected.length === 0) {
+      setSelectedJobs([])
+      setActiveProjectId(null)
+      setParts([])
+      setSelectedId(null)
+      setIsConsolidated(false)
+      setIsRipSorted(false)
+      setAggregationStats(null)
+      setMobileBlueprintPartId(null)
+      setMobileEditPart(null)
+      setIsDesignExpanded(false)
+      triggerToast('No active projects selected')
+      return
+    }
+
+    const nextActiveId = nextSelected.includes(jobId)
+      ? jobId
+      : nextSelected[nextSelected.length - 1]
+
+    setSelectedJobs(nextSelected)
     setActiveProjectId(nextActiveId)
 
-    const rawParts = getRawSelectedParts(finalJobs, projects)
-    const hasPreMerged = rawParts.some(
-      (p) => Array.isArray(p.mergedItems) && p.mergedItems.length > 1
-    )
+    const rawParts = getRawSelectedParts(nextSelected, projects)
+    const hasPreMerged =
+      nextSelected.length >= 2 &&
+      rawParts.some((p) => Array.isArray(p.mergedItems) && p.mergedItems.length > 1)
     setParts(rawParts)
-    setIsConsolidated(hasPreMerged)
+    setIsConsolidated(nextSelected.length < 2 ? false : hasPreMerged)
     setIsRipSorted(false)
     setAggregationStats(null)
+
+    if (selectedId != null && !rawParts.some((p) => p.id === selectedId)) {
+      setSelectedId(null)
+    }
+    if (
+      mobileBlueprintPartId != null &&
+      !rawParts.some((p) => p.id === mobileBlueprintPartId)
+    ) {
+      setMobileBlueprintPartId(null)
+    }
+    if (mobileEditPart && !rawParts.some((p) => p.id === mobileEditPart.id)) {
+      setMobileEditPart(null)
+    }
+
     triggerToast(`Active 3D Project: ${nextActiveId} · Loaded ${rawParts.length} rows`)
   }
 
+  const handleDeleteProject = (jobId) => {
+    const deletedJob = projects[jobId]
+    if (!deletedJob) return
+
+    // Free any Blob URLs owned by the deleted project
+    if (typeof deletedJob.modelUrl === 'string' && deletedJob.modelUrl.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(deletedJob.modelUrl)
+      } catch {
+        // ignore revoke error
+      }
+    }
+    if (
+      typeof deletedJob.ocrImageUrl === 'string' &&
+      deletedJob.ocrImageUrl.startsWith('blob:') &&
+      deletedJob.ocrImageUrl !== ocrPreviewUrl
+    ) {
+      try {
+        URL.revokeObjectURL(deletedJob.ocrImageUrl)
+      } catch {
+        // ignore revoke error
+      }
+    }
+
+    const nextProjects = { ...projects }
+    delete nextProjects[jobId]
+
+    const nextSelected = selectedJobs.filter((id) => id !== jobId)
+    const nextActiveId =
+      activeProjectId === jobId
+        ? nextSelected[nextSelected.length - 1] ?? null
+        : nextSelected.length === 0
+        ? null
+        : activeProjectId
+
+    // Collect part IDs belonging to the deleted project to clean shop-floor cut progress
+    const deletedPartIds = new Set(
+      (Array.isArray(deletedJob.parts) ? deletedJob.parts : []).map((p) => p.id)
+    )
+    parts.forEach((p) => {
+      if (Array.isArray(p.source_jobs) && p.source_jobs.includes(jobId)) {
+        deletedPartIds.add(p.id)
+      }
+    })
+
+    setCutPartIds((prev) => {
+      let changed = false
+      const next = { ...prev }
+      deletedPartIds.forEach((pid) => {
+        if (next[pid]) {
+          delete next[pid]
+          changed = true
+        }
+      })
+      return changed ? next : prev
+    })
+
+    const rawNextParts =
+      nextSelected.length === 0 ? [] : getRawSelectedParts(nextSelected, nextProjects)
+
+    let nextParts = rawNextParts
+    let nextConsolidated = false
+    let nextStats = null
+
+    if (isConsolidated && nextSelected.length >= 2 && rawNextParts.length > 0) {
+      const aggregated = aggregateProjectCutlists(rawNextParts)
+      nextParts = aggregated.parts
+      nextConsolidated = true
+      nextStats = aggregated.stats
+    }
+
+    setProjects(nextProjects)
+    setSelectedJobs(nextSelected)
+    setActiveProjectId(nextActiveId)
+    setParts(nextParts)
+    setIsConsolidated(nextConsolidated)
+    setAggregationStats(nextStats)
+    setIsRipSorted(false)
+
+    if (nextSelected.length === 0 || !nextParts.some((p) => p.id === selectedId)) {
+      setSelectedId(null)
+    }
+    if (
+      nextSelected.length === 0 ||
+      !nextParts.some((p) => p.id === mobileBlueprintPartId)
+    ) {
+      setMobileBlueprintPartId(null)
+    }
+    if (
+      nextSelected.length === 0 ||
+      (mobileEditPart && !nextParts.some((p) => p.id === mobileEditPart.id))
+    ) {
+      setMobileEditPart(null)
+    }
+    if (nextActiveId === null) {
+      setIsDesignExpanded(false)
+    }
+
+    triggerToast(`Deleted "${deletedJob.shortLabel || jobId}"`)
+  }
+
+  const handleRestorePresets = () => {
+    const restored = clonePresetSchedules()
+    nextJobNumberRef.current = Math.max(
+      nextJobNumberRef.current,
+      getMaxJobNumber(restored)
+    )
+    setProjects(restored)
+    setSelectedJobs([])
+    setActiveProjectId(null)
+    setParts([])
+    setSelectedId(null)
+    setIsConsolidated(false)
+    setIsRipSorted(false)
+    setAggregationStats(null)
+    setMobileBlueprintPartId(null)
+    setMobileEditPart(null)
+    setIsDesignExpanded(false)
+    triggerToast('Restored demo preset projects')
+  }
+
   const handleCreateProject = (customLabel, initialParts = []) => {
-    const currentCount = Object.keys(projects).length
-    const nextNum = currentCount + 1
+    const nextNum = allocateNextJobNumber(projects)
     const jobId = `Job #${nextNum}`
     const cleanLabel = customLabel?.trim() || `Job ${nextNum} (Custom Cabinet)`
     const shortLabel = cleanLabel.toLowerCase().startsWith('job')
@@ -227,9 +412,12 @@ export default function App() {
       : [...selectedJobs, jobId]
     setSelectedJobs(nextSelected)
 
+    const rawParts = getRawSelectedParts(nextSelected, updatedProjects)
+    setParts(rawParts)
+    setIsConsolidated(false)
+    setAggregationStats(null)
+    setIsRipSorted(false)
     if (taggedParts.length > 0) {
-      const rawParts = getRawSelectedParts(nextSelected, updatedProjects)
-      setParts(rawParts)
       setSelectedId(taggedParts[0]?.id || null)
     }
 
@@ -238,8 +426,16 @@ export default function App() {
   }
 
   const handleConsolidateJobs = () => {
+    if (selectedJobs.length < 2) {
+      triggerToast('Select 2 or more jobs to consolidate')
+      return
+    }
     const baseList =
       parts.length > 0 ? parts : getRawSelectedParts(selectedJobs, projects)
+    if (baseList.length === 0) {
+      triggerToast('No parts available to consolidate')
+      return
+    }
     const { parts: mergedParts, stats } = aggregateProjectCutlists(baseList)
     setParts(mergedParts)
     setIsConsolidated(true)
@@ -429,8 +625,7 @@ export default function App() {
     const ext = file.name.split('.').pop()?.toLowerCase() || ''
     const is3dMesh = ['dae', 'obj'].includes(ext)
 
-    const currentCount = Object.keys(projects).length
-    const nextNum = currentCount + 1
+    const nextNum = allocateNextJobNumber(projects)
     const jobId = `Job #${nextNum}`
     const shortLabel = `Job ${nextNum} (${baseName})`
 
@@ -539,7 +734,8 @@ export default function App() {
 
   const handleModelPartsExtracted = (extractedParts, _label = '') => {
     if (!Array.isArray(extractedParts) || extractedParts.length === 0) return
-    const targetJobId = activeProjectId || selectedJobs[selectedJobs.length - 1] || 'Job #1'
+    const targetJobId = activeProjectId || selectedJobs[selectedJobs.length - 1]
+    if (!targetJobId || !projects[targetJobId]) return
     if (projects[targetJobId]?.partsExtracted) {
       // Switching back to an already-imported 3D project: deterministic meshUuid keys keep
       // 3D selection & multi-project cutlist state synchronized without clobbering active rows.
@@ -638,7 +834,7 @@ export default function App() {
     const safeRows = Array.isArray(verifiedOcrRows) ? verifiedOcrRows : []
     if (safeRows.length === 0) return
 
-    const nextNum = Object.keys(projects).length + 1
+    const nextNum = allocateNextJobNumber(projects)
     const jobId = `Job #${nextNum}`
     const cleanedFileName = String(ocrFileName || '')
       .replace(/\.[^/.]+$/, '')
@@ -716,15 +912,18 @@ export default function App() {
 
   // Shared export context resolver for both Excel (.xlsx) and PDF (.pdf)
   const resolveExportContext = async (orderedParts) => {
+    if (selectedJobs.length === 0 || parts.length === 0) {
+      triggerToast('Select at least one project before exporting')
+      return null
+    }
+
     const exportRows =
       Array.isArray(orderedParts) && orderedParts.length > 0
         ? orderedParts
-        : parts.length > 0
-        ? parts
-        : getRawSelectedParts(selectedJobs, projects)
+        : parts
 
     if (!exportRows || exportRows.length === 0) {
-      triggerToast('No parts available to export')
+      triggerToast('Select at least one project before exporting')
       return null
     }
 
@@ -843,7 +1042,8 @@ export default function App() {
 
     // If the Cutting List table is currently empty, populate from the active project and select the matching row
     if (parts.length === 0) {
-      const targetJobId = activeProjectId || selectedJobs[0] || 'Job #1'
+      const targetJobId = activeProjectId || selectedJobs[0]
+      if (!targetJobId || !projects[targetJobId]) return
       const loadedRows = getRawSelectedParts([targetJobId], projects)
       if (loadedRows.length > 0) {
         setParts(loadedRows)
@@ -1059,15 +1259,18 @@ export default function App() {
 
   // Resolve the currently active project for per-project 3D viewport synchronization
   const activeProject =
-    projects[activeProjectId] ||
-    projects[selectedJobs[selectedJobs.length - 1]] ||
-    projects['Job #1']
-  const isOcrActiveProject =
-    activeProject?.sourceType === 'ocr' || activeProject?.has3dModel === false
-  const isFullscreen3d = isDesignExpanded && !isOcrActiveProject
+    (activeProjectId && projects[activeProjectId]) ||
+    (selectedJobs.length > 0 ? projects[selectedJobs[selectedJobs.length - 1]] : null) ||
+    null
+  const hasActiveProject = Boolean(activeProject)
+  const isOcrActiveProject = Boolean(
+    activeProject && (activeProject.sourceType === 'ocr' || activeProject.has3dModel === false)
+  )
+  const isFullscreen3d = isDesignExpanded && hasActiveProject && !isOcrActiveProject
   const needsBackground3dExtraction =
     isMobile &&
     mobileTab !== 'inspect' &&
+    hasActiveProject &&
     !isOcrActiveProject &&
     Boolean(activeProject?.modelUrl || activeProject?.modelFile) &&
     activeProject?.partsExtracted === false
@@ -1143,6 +1346,8 @@ export default function App() {
                     selectedJobs={selectedJobs}
                     activeProjectId={activeProjectId}
                     onToggleJob={handleToggleJob}
+                    onDeleteProject={handleDeleteProject}
+                    onRestorePresets={handleRestorePresets}
                     isConsolidated={isConsolidated}
                     canUnmerge={canUnmerge}
                     aggregationStats={aggregationStats}
@@ -1182,6 +1387,7 @@ export default function App() {
                     handleSelectPart(row.id)
                     setMobileEditPart(row)
                   }}
+                  onGoToJobs={() => setMobileTab('jobs')}
                 />
               </div>
             )}
@@ -1190,60 +1396,70 @@ export default function App() {
             {mobileTab === 'inspect' && (
               <div className="px-3 pt-2.5 pb-4 flex-1 flex flex-col gap-3 max-w-3xl w-full mx-auto min-w-0">
                 {/* Pinned Compact Part Selector + Unit + Yellow Pencil Edit Bar */}
-                {parts.length > 0 && (
-                  <div className="sticky top-0 z-20 -mx-3 px-3 pt-0.5 pb-1.5 bg-[#F3F4F6]/95 dark:bg-[#0B0D11]/95 backdrop-blur-xs">
-                    <div className="flex items-center gap-2 bg-white dark:bg-[#14171F] rounded-xl border border-zinc-200 dark:border-zinc-800 px-2.5 py-2 shadow-xs">
-                      <select
-                        aria-label="Inspect selected part"
-                        value={selectedId ?? ''}
-                        onChange={(e) => {
-                          const raw = e.target.value
-                          if (!raw) {
-                            setSelectedId(null)
-                            return
-                          }
-                          const matched = parts.find((p) => String(p.id) === raw)
-                          if (matched) handleSelectPart(matched.id)
-                        }}
-                        className="flex-1 min-w-0 text-xs font-bold bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 rounded-lg px-2.5 py-1.5 min-h-[36px] focus:outline-none focus:border-[#FACC15]"
-                      >
-                        <option value="">
-                          All Cabinet Panels ({activeProject?.shortLabel || activeProject?.id})
-                        </option>
-                        {parts.map((p) => (
-                          <option key={p.id} value={String(p.id)}>
-                            {p.num} {p.part} ({formatDim(p.l)}×{formatDim(p.w)} {normalizeUnitCode(unit)})
+                <div className="sticky top-0 z-20 -mx-3 px-3 pt-0.5 pb-1.5 bg-[#F3F4F6]/95 dark:bg-[#0B0D11]/95 backdrop-blur-xs">
+                  <div className="flex items-center gap-2 bg-white dark:bg-[#14171F] rounded-xl border border-zinc-200 dark:border-zinc-800 px-2.5 py-2 shadow-xs">
+                    <select
+                      aria-label="Inspect selected part"
+                      disabled={parts.length === 0}
+                      value={parts.length > 0 ? selectedId ?? '' : ''}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        if (!raw) {
+                          setSelectedId(null)
+                          return
+                        }
+                        const matched = parts.find((p) => String(p.id) === raw)
+                        if (matched) handleSelectPart(matched.id)
+                      }}
+                      className="flex-1 min-w-0 text-xs font-bold bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-300 dark:border-zinc-700 rounded-lg px-2.5 py-1.5 min-h-[36px] focus:outline-none focus:border-[#FACC15] disabled:opacity-55 disabled:cursor-not-allowed"
+                    >
+                      {parts.length === 0 ? (
+                        <option value="">No parts loaded</option>
+                      ) : (
+                        <>
+                          <option value="">
+                            All Cabinet Panels ({activeProject?.shortLabel || activeProject?.id || 'Active Job'})
                           </option>
-                        ))}
-                      </select>
-
-                      <select
-                        aria-label="Inspect measurement unit"
-                        value={normalizeUnitCode(unit)}
-                        onChange={(e) => setUnit(e.target.value)}
-                        className="px-2 py-1.5 min-h-[36px] text-xs font-mono font-extrabold text-zinc-900 dark:text-[#FACC15] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg focus:outline-none focus:border-[#EAB308] shrink-0"
-                      >
-                        {MEASUREMENT_UNITS.map((u) => (
-                          <option key={u.value} value={u.value}>
-                            {u.value}
-                          </option>
-                        ))}
-                      </select>
-
-                      {selectedPartObj && (
-                        <button
-                          type="button"
-                          onClick={() => setMobileEditPart(selectedPartObj)}
-                          title="Edit selected part"
-                          aria-label="Edit selected part"
-                          className="min-w-[36px] min-h-[36px] rounded-lg bg-[#FACC15] text-zinc-950 hover:bg-[#EAB308] active:bg-[#CA8A04] border border-[#EAB308] flex items-center justify-center shrink-0 transition-colors"
-                        >
-                          <Pencil className="w-3.5 h-3.5 stroke-[2.4]" />
-                        </button>
+                          {parts.map((p) => (
+                            <option key={p.id} value={String(p.id)}>
+                              {p.num} {p.part} ({formatDim(p.l)}×{formatDim(p.w)} {normalizeUnitCode(unit)})
+                            </option>
+                          ))}
+                        </>
                       )}
-                    </div>
+                    </select>
+
+                    <select
+                      aria-label="Inspect measurement unit"
+                      value={normalizeUnitCode(unit)}
+                      onChange={(e) => setUnit(e.target.value)}
+                      className="px-2 py-1.5 min-h-[36px] text-xs font-mono font-extrabold text-zinc-900 dark:text-[#FACC15] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-lg focus:outline-none focus:border-[#EAB308] shrink-0"
+                    >
+                      {MEASUREMENT_UNITS.map((u) => (
+                        <option key={u.value} value={u.value}>
+                          {u.value}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={!selectedPartObj || parts.length === 0}
+                      onClick={() => {
+                        if (selectedPartObj) setMobileEditPart(selectedPartObj)
+                      }}
+                      title={selectedPartObj ? 'Edit selected part' : 'Select a part to edit'}
+                      aria-label="Edit selected part"
+                      className={`min-w-[36px] min-h-[36px] rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
+                        selectedPartObj && parts.length > 0
+                          ? 'bg-[#FACC15] text-zinc-950 hover:bg-[#EAB308] active:bg-[#CA8A04] border-[#EAB308] cursor-pointer'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 dark:text-zinc-500 border-zinc-200 dark:border-zinc-700 opacity-60 cursor-not-allowed'
+                      }`}
+                    >
+                      <Pencil className="w-3.5 h-3.5 stroke-[2.4]" />
+                    </button>
                   </div>
-                )}
+                </div>
 
                 {/* Stacked 3D Preview + 2D Part Blueprint */}
                 <div className="flex flex-col gap-3 pb-4 min-w-0">
@@ -1303,31 +1519,35 @@ export default function App() {
                               {selectedPartObj.num} {selectedPartObj.part}
                             </span>
                           ) : (
-                            <span className="text-[10.5px] font-semibold text-zinc-500 dark:text-zinc-400 truncate max-w-[125px]">
-                              {activeProject?.shortLabel || activeProject?.id}
+                            <span className="text-[10.5px] font-semibold text-zinc-500 dark:text-zinc-400 truncate max-w-[140px]">
+                              {activeProject
+                                ? activeProject.shortLabel || activeProject.id
+                                : 'No Project Selected'}
                             </span>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => setIsDesignExpanded((prev) => !prev)}
-                            title={isFullscreen3d ? 'Exit Fullscreen' : 'Fullscreen 3D'}
-                            aria-label={isFullscreen3d ? 'Exit Fullscreen 3D Viewer' : 'Open Fullscreen 3D Viewer'}
-                            className={
-                              isFullscreen3d
-                                ? 'p-1.5 rounded-lg text-zinc-200 hover:bg-[#FACC15] hover:text-zinc-950 transition-colors'
-                                : 'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-bold text-zinc-700 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 hover:bg-[#FACC15] hover:text-zinc-950 border border-zinc-200 dark:border-zinc-700 transition-colors'
-                            }
-                          >
-                            {isFullscreen3d ? (
-                              <Minimize2 className="w-4 h-4" />
-                            ) : (
-                              <>
-                                <Maximize2 className="w-3 h-3" />
-                                <span className="hidden min-[380px]:inline">Fullscreen</span>
-                              </>
-                            )}
-                          </button>
+                          {hasActiveProject && (
+                            <button
+                              type="button"
+                              onClick={() => setIsDesignExpanded((prev) => !prev)}
+                              title={isFullscreen3d ? 'Exit Fullscreen' : 'Fullscreen 3D'}
+                              aria-label={isFullscreen3d ? 'Exit Fullscreen 3D Viewer' : 'Open Fullscreen 3D Viewer'}
+                              className={
+                                isFullscreen3d
+                                  ? 'p-1.5 rounded-lg text-zinc-200 hover:bg-[#FACC15] hover:text-zinc-950 transition-colors'
+                                  : 'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-bold text-zinc-700 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 hover:bg-[#FACC15] hover:text-zinc-950 border border-zinc-200 dark:border-zinc-700 transition-colors'
+                              }
+                            >
+                              {isFullscreen3d ? (
+                                <Minimize2 className="w-4 h-4" />
+                              ) : (
+                                <>
+                                  <Maximize2 className="w-3 h-3" />
+                                  <span className="hidden min-[380px]:inline">Fullscreen</span>
+                                </>
+                              )}
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -1557,6 +1777,8 @@ export default function App() {
               selectedJobs={selectedJobs}
               activeProjectId={activeProjectId}
               onToggleJob={handleToggleJob}
+              onDeleteProject={handleDeleteProject}
+              onRestorePresets={handleRestorePresets}
               isConsolidated={isConsolidated}
               canUnmerge={canUnmerge}
               aggregationStats={aggregationStats}
@@ -1568,25 +1790,27 @@ export default function App() {
           {/* ------------------------------------------------------------
               B. CENTER COLUMN: Expanded `<CuttingListTable />`
              ------------------------------------------------------------ */}
-          <section className="flex flex-col min-w-0">
-            <CuttingListTable
-              parts={parts}
-              totalPiecesCount={totalPiecesCount}
-              activeProjectLabel={activeProject?.shortLabel || activeProject?.id}
-              selectedJobsCount={selectedJobs.length}
-              isConsolidated={isConsolidated}
-              isRipSorted={isRipSorted}
-              unit={unit}
-              onSetUnit={setUnit}
-              selectedId={selectedId}
-              formatDim={formatDim}
-              onRowClick={handleRowClick}
-              onSelectPart={handleSelectPart}
-              onUpdatePart={handleUpdatePart}
-              onDeletePart={deleteRow}
-              onExportCsv={handleExportCsv}
-              onExportPdf={handleExportPdf}
-            />
+          <section className="flex flex-col min-w-0 lg:relative">
+            <div className="flex flex-col flex-1 min-h-0 lg:absolute lg:inset-0">
+              <CuttingListTable
+                parts={parts}
+                totalPiecesCount={totalPiecesCount}
+                activeProjectLabel={activeProject?.shortLabel || activeProject?.id}
+                selectedJobsCount={selectedJobs.length}
+                isConsolidated={isConsolidated}
+                isRipSorted={isRipSorted}
+                unit={unit}
+                onSetUnit={setUnit}
+                selectedId={selectedId}
+                formatDim={formatDim}
+                onRowClick={handleRowClick}
+                onSelectPart={handleSelectPart}
+                onUpdatePart={handleUpdatePart}
+                onDeletePart={deleteRow}
+                onExportCsv={handleExportCsv}
+                onExportPdf={handleExportPdf}
+              />
+            </div>
           </section>
 
           {/* ------------------------------------------------------------
@@ -1662,7 +1886,9 @@ export default function App() {
                       </span>
                     ) : (
                       <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 truncate max-w-[165px]">
-                        {activeProject?.shortLabel || activeProject?.id}
+                        {activeProject
+                          ? activeProject.shortLabel || activeProject.id
+                          : 'No Project Selected'}
                       </span>
                     )}
                     {isFullscreen3d && (
