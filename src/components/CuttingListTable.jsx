@@ -55,6 +55,8 @@ const DEFAULT_MATERIAL_PRESETS = [
 ]
 
 const MOBILE_SORT_OPTIONS = [
+  { value: 'num:asc', label: '# ↑' },
+  { value: 'num:desc', label: '# ↓' },
   { value: 'w:desc', label: 'W ↓' },
   { value: 'w:asc', label: 'W ↑' },
   { value: 'l:desc', label: 'L ↓' },
@@ -70,8 +72,9 @@ const BASE_INPUT_CLASS =
 const INVALID_INPUT_CLASS =
   'border-red-500 dark:border-red-500 ring-1 ring-red-500 focus:border-red-500 focus:ring-red-500'
 
-// Persists across mobile tab unmounts so the one-shot ready pulse fires cleanly on 0 -> >0 transitions
+// Persists across mobile tab unmounts so ready pulse & chosen sort order survive tab switches
 let lastObservedPartsCount = 0
+let lastSortConfig = { key: 'w', direction: 'desc' }
 
 /**
  * Master Interactive Cutting List Table (`src/components/CuttingListTable.jsx`)
@@ -116,7 +119,7 @@ export default function CuttingListTable({
   )
 
   // Default to Width descending ('w' ↓) to support table-saw rip-cut workflow
-  const [sortConfig, setSortConfig] = useState({ key: 'w', direction: 'desc' })
+  const [sortConfig, setSortConfig] = useState(() => lastSortConfig)
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false)
   const [justUnlockedExport, setJustUnlockedExport] = useState(
     () => lastObservedPartsCount === 0 && partsCount > 0
@@ -175,6 +178,11 @@ export default function CuttingListTable({
     }
     return undefined
   }, [partsCount])
+
+  // Persist chosen sort order across mobile tab switches
+  useEffect(() => {
+    lastSortConfig = sortConfig
+  }, [sortConfig])
 
   // Preserve exact Material -> H -> Width ↓ rip sequence when Rip Sort is activated
   useEffect(() => {
@@ -619,7 +627,7 @@ export default function CuttingListTable({
                 aria-label="Sort cutting list"
                 value={mobileSortValue}
                 onChange={(e) => handleMobileSortChange(e.target.value)}
-                className="flex-1 min-w-0 max-w-[126px] px-2 py-1.5 min-h-[38px] text-xs font-bold text-zinc-800 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 focus:border-[#FACC15] rounded-lg focus:outline-none cursor-pointer"
+                className="flex-1 min-w-0 max-w-[138px] whitespace-nowrap px-2 py-1.5 min-h-[38px] text-xs font-bold text-zinc-800 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 focus:border-[#FACC15] rounded-lg focus:outline-none cursor-pointer"
               >
                 {MOBILE_SORT_OPTIONS.map((opt) => (
                   <option
