@@ -9,6 +9,12 @@ from typing import List, Optional
 import os
 import shutil
 import uuid
+
+# Pin native math/ONNX thread pools to 1 before any downstream import loads
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 from fastapi import FastAPI, File, UploadFile, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field

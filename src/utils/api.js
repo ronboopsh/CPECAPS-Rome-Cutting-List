@@ -21,7 +21,7 @@ const OCR_MAX_RAW_BYTES = Math.round(1.2 * 1024 * 1024)
  * multi-megapixel bitmaps. Preserves EXIF portrait orientation and falls back
  * gracefully to the original File on any browser error.
  */
-export async function downscaleImageForOcr(file, maxDim = 1400, quality = 0.86) {
+export async function downscaleImageForOcr(file, maxDim = 1100, quality = 0.85) {
   if (!file || typeof window === 'undefined' || typeof document === 'undefined') {
     return file
   }
