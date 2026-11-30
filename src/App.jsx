@@ -581,37 +581,328 @@ export default function App() {
     }
   }
 
-  // Parse uploaded CSV cutlist file into parts
-  const parseCsvCutlistText = (csvText, jobId) => {
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-    if (lines.length < 2) return []
-    const headers = lines[0].split(',').map((h) => h.trim().toLowerCase())
-    return lines.slice(1).map((line, idx) => {
-      const cols = line.split(',').map((c) => c.trim())
-      const rowObj = {}
-      headers.forEach((h, i) => {
-        rowObj[h] = cols[i] ?? ''
-      })
-      const rawPartName = rowObj.part_name || rowObj.part || `Panel #${idx + 1}`
-      const resolvedRole = disambiguateCutlistPartName(rawPartName, idx)
-      return {
-        id: Date.now() + idx,
-        panelIndex: idx,
-        num: `#${idx + 1}`,
-        part: resolvedRole,
-        panelRole: resolvedRole,
-        qty: Number(rowObj.quantity || rowObj.qty || rowObj.count) || 1,
-        l: Number(rowObj.length || rowObj.l) || 750,
-        w: Number(rowObj.width || rowObj.w) || 500,
-        h: Number(rowObj.thickness || rowObj.h) || 18,
-        corner: rowObj.corner_cut || rowObj.corner || 'Edge 1x',
-        material: rowObj.material || '18mm Marine Plywood',
-        source_jobs: [jobId],
+  // Parse uploaded CSV cutlist file into structured sections & validated parts
+  // Supports RFC-4180 quoted CSVs, UTF-8 BOM, Rome Cabinets Excel shop templates
+  // (single-project and multi-project), and standard flat CSV cutlists.
+  const parseCsvCutlistText = (csvText) => {
+    const parseCsvRows = (rawText) => {
+      const text = String(rawText || '').replace(/^\uFEFF/, '')
+      const rows = []
+      let currentRow = []
+      let currentField = ''
+      let inQuotes = false
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i]
+        if (inQuotes) {
+          if (ch === '"') {
+            if (text[i + 1] === '"') {
+              currentField += '"'
+              i += 1
+            } else {
+              inQuotes = false
+            }
+          } else {
+            currentField += ch
+          }
+        } else if (ch === '"' && currentField.trim() === '') {
+          currentField = ''
+          inQuotes = true
+        } else if (ch === ',') {
+          currentRow.push(currentField.trim())
+          currentField = ''
+        } else if (ch === '\r') {
+          if (text[i + 1] === '\n') i += 1
+          currentRow.push(currentField.trim())
+          if (currentRow.some((cell) => cell !== '')) {
+            rows.push(currentRow)
+          }
+          currentRow = []
+          currentField = ''
+        } else if (ch === '\n') {
+          currentRow.push(currentField.trim())
+          if (currentRow.some((cell) => cell !== '')) {
+            rows.push(currentRow)
+          }
+          currentRow = []
+          currentField = ''
+        } else {
+          currentField += ch
+        }
       }
-    })
+
+      if (currentField !== '' || currentRow.length > 0) {
+        currentRow.push(currentField.trim())
+        if (currentRow.some((cell) => cell !== '')) {
+          rows.push(currentRow)
+        }
+      }
+
+      return rows
+    }
+
+    const UNIT_MULTIPLIERS = {
+      mm: 1,
+      cm: 10,
+      m: 1000,
+      in: 25.4,
+      ft: 304.8,
+    }
+
+    const HEADER_ALIASES = {
+      part: new Set([
+        'designation',
+        'part',
+        'part_name',
+        'part name',
+        'description',
+        'name',
+        'item',
+      ]),
+      qty: new Set(['quantity', 'qty', 'count', 'pcs', 'pieces']),
+      l: new Set(['length', 'l', 'len']),
+      w: new Set(['width', 'w', 'wid']),
+      h: new Set(['thickness', 'thk', 'thick', 'h', 'height']),
+      corner: new Set([
+        'edgeband',
+        'edge band',
+        'edge',
+        'corner',
+        'corner_cut',
+        'corner cut',
+      ]),
+      groove: new Set(['groove', 'groove 18-6-9']),
+      material: new Set(['material', 'mat', 'board', 'sheet']),
+      project_id: new Set(['project_id', 'project', 'job']),
+    }
+
+    const detectHeaderRow = (cells) => {
+      const cols = {}
+      const unitMults = { l: 1, w: 1, h: 1 }
+
+      cells.forEach((rawCell, idx) => {
+        if (!rawCell) return
+        const collapsed = rawCell.toLowerCase().replace(/\s+/g, ' ').trim()
+        if (!collapsed) return
+
+        const unitMatch = collapsed.match(/\s*\((mm|cm|in|m|ft)\)\s*$/i)
+        const mult = unitMatch
+          ? UNIT_MULTIPLIERS[unitMatch[1].toLowerCase()] ?? 1
+          : 1
+        const normalized = collapsed
+          .replace(/\s*\((mm|cm|in|m|ft)\)\s*$/i, '')
+          .trim()
+
+        if (!normalized) return
+
+        if (cols.part === undefined && HEADER_ALIASES.part.has(normalized)) {
+          cols.part = idx
+        } else if (cols.qty === undefined && HEADER_ALIASES.qty.has(normalized)) {
+          cols.qty = idx
+        } else if (cols.l === undefined && HEADER_ALIASES.l.has(normalized)) {
+          cols.l = idx
+          unitMults.l = mult
+        } else if (cols.w === undefined && HEADER_ALIASES.w.has(normalized)) {
+          cols.w = idx
+          unitMults.w = mult
+        } else if (cols.h === undefined && HEADER_ALIASES.h.has(normalized)) {
+          cols.h = idx
+          unitMults.h = mult
+        } else if (cols.corner === undefined && HEADER_ALIASES.corner.has(normalized)) {
+          cols.corner = idx
+        } else if (
+          cols.groove === undefined &&
+          (HEADER_ALIASES.groove.has(normalized) || /^groove\b/i.test(normalized))
+        ) {
+          cols.groove = idx
+        } else if (
+          cols.material === undefined &&
+          HEADER_ALIASES.material.has(normalized)
+        ) {
+          cols.material = idx
+        } else if (
+          cols.project_id === undefined &&
+          HEADER_ALIASES.project_id.has(normalized)
+        ) {
+          cols.project_id = idx
+        }
+      })
+
+      if (cols.part !== undefined && cols.l !== undefined && cols.w !== undefined) {
+        return { cols, unitMults }
+      }
+      return null
+    }
+
+    const parseCsvNumber = (val) => {
+      if (val === null || val === undefined) return NaN
+      const cleaned = String(val).replace(/[^0-9.-]/g, '')
+      if (!cleaned || cleaned === '-' || cleaned === '.' || cleaned === '-.') {
+        return NaN
+      }
+      const num = parseFloat(cleaned)
+      return Number.isFinite(num) ? num : NaN
+    }
+
+    const toMm = (num, mult) => {
+      if (mult === 1) return num
+      return Math.round(num * mult * 10) / 10
+    }
+
+    const rows = parseCsvRows(csvText)
+    if (rows.length < 2) {
+      return { sections: [], allParts: [] }
+    }
+
+    const sections = []
+    let currentSection = null
+    let activeHeader = null
+    let pendingTitle = ''
+
+    const resolveSectionForHeader = (titleText) => {
+      const cleanTitle = String(titleText || '').trim()
+      if (cleanTitle) {
+        const existing = sections.find(
+          (sec) => sec.title && sec.title.toLowerCase() === cleanTitle.toLowerCase()
+        )
+        if (existing) {
+          return existing
+        }
+        const created = { title: cleanTitle, parts: [] }
+        sections.push(created)
+        return created
+      }
+      if (currentSection) {
+        return currentSection
+      }
+      const created = { title: '', parts: [] }
+      sections.push(created)
+      return created
+    }
+
+    for (const row of rows) {
+      const headerMatch = detectHeaderRow(row)
+      if (headerMatch) {
+        activeHeader = headerMatch
+        currentSection = resolveSectionForHeader(pendingTitle)
+        pendingTitle = ''
+        continue
+      }
+
+      const nonEmptyCells = row.filter((c) => c !== '')
+      if (nonEmptyCells.length === 0) continue
+
+      // Ignore footer/instruction rows (e.g. "FOLLOW GRAIN ALONG (L) LENGTH...")
+      if (/^follow\s+grain\b/i.test(nonEmptyCells[0])) {
+        continue
+      }
+
+      let parsedAsDataRow = false
+      if (activeHeader && currentSection) {
+        const { cols, unitMults } = activeHeader
+        const partName = (row[cols.part] ?? '').trim()
+        const rawL = row[cols.l] ?? ''
+        const rawW = row[cols.w] ?? ''
+        const lNum = parseCsvNumber(rawL)
+        const wNum = parseCsvNumber(rawW)
+
+        if (partName && lNum > 0 && wNum > 0) {
+          parsedAsDataRow = true
+          const rawMaterial =
+            cols.material !== undefined ? (row[cols.material] ?? '').trim() : ''
+
+          // Resolve thickness: explicit column takes priority (reject invalid <= 0);
+          // otherwise extract from material string (e.g. "36mm 2F highgloss white")
+          let hVal = null
+          let hasInvalidExplicitH = false
+          if (cols.h !== undefined) {
+            const rawH = (row[cols.h] ?? '').trim()
+            if (rawH !== '') {
+              const hNum = parseCsvNumber(rawH)
+              if (hNum > 0) {
+                hVal = toMm(hNum, unitMults.h)
+              } else {
+                hasInvalidExplicitH = true
+              }
+            }
+          }
+
+          if (!hasInvalidExplicitH) {
+            if (hVal === null) {
+              const matThkMatch = rawMaterial.match(/(?:^|\b)(\d+(?:\.\d+)?)\s*mm\b/i)
+              const extractedThk = matThkMatch ? parseFloat(matThkMatch[1]) : NaN
+              hVal = Number.isFinite(extractedThk) && extractedThk > 0 ? extractedThk : 18
+            }
+
+            const rawQty = cols.qty !== undefined ? (row[cols.qty] ?? '').trim() : ''
+            const parsedQty = parseCsvNumber(rawQty)
+            const qty =
+              Number.isFinite(parsedQty) && parsedQty > 0
+                ? Math.max(1, Math.round(parsedQty))
+                : 1
+
+            const rawCorner =
+              cols.corner !== undefined ? (row[cols.corner] ?? '').trim() : ''
+            const corner =
+              !rawCorner || rawCorner === '-' || rawCorner.toLowerCase() === 'none'
+                ? 'None'
+                : rawCorner
+
+            const rawGroove =
+              cols.groove !== undefined ? (row[cols.groove] ?? '').trim() : ''
+            const groove = rawGroove || '-'
+
+            const material = rawMaterial || '18mm Marine Plywood'
+            const projectIdCell =
+              cols.project_id !== undefined ? (row[cols.project_id] ?? '').trim() : ''
+
+            const lMm = toMm(lNum, unitMults.l)
+            const wMm = toMm(wNum, unitMults.w)
+
+            currentSection.parts.push({
+              part: partName,
+              part_name: partName,
+              panelRole: partName,
+              qty,
+              quantity: qty,
+              l: lMm,
+              length: lMm,
+              w: wMm,
+              width: wMm,
+              h: hVal,
+              thickness: hVal,
+              corner,
+              corner_cut: corner,
+              edgeband: corner,
+              groove,
+              material,
+              source: 'CSV',
+              ...(projectIdCell ? { project_id: projectIdCell } : {}),
+            })
+            pendingTitle = ''
+          }
+        }
+      }
+
+      if (!parsedAsDataRow) {
+        // Track most recent non-empty banner row immediately preceding a Header Row
+        const firstText = nonEmptyCells[0]
+        const isPureNumericOrDash = /^[\d.,\-\s]+$/.test(firstText)
+        if (nonEmptyCells.length === 1 && !isPureNumericOrDash) {
+          pendingTitle = firstText
+        } else if (
+          nonEmptyCells.length === 2 &&
+          row[0] === '' &&
+          !isPureNumericOrDash
+        ) {
+          pendingTitle = nonEmptyCells.join(', ')
+        }
+      }
+    }
+
+    const nonEmptySections = sections.filter((sec) => sec.parts.length > 0)
+    const allParts = nonEmptySections.flatMap((sec) => sec.parts)
+    return { sections: nonEmptySections, allParts }
   }
 
   // Create a dedicated project for the uploaded 3D file (.dae / .obj / .csv) with its own `modelFile` and `modelUrl`
@@ -623,6 +914,120 @@ export default function App() {
     const baseName =
       file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'CAD Model'
     const ext = file.name.split('.').pop()?.toLowerCase() || ''
+
+    // Dedicated CSV cutting list import flow (reads & validates before creating any project)
+    if (ext === 'csv') {
+      const reader = new FileReader()
+      reader.onerror = () => {
+        lastUploadedRef.current = null
+        triggerToast(`Failed to read CSV file "${file.name}"`)
+      }
+      reader.onload = (ev) => {
+        const text = ev.target?.result
+        if (typeof text !== 'string') {
+          lastUploadedRef.current = null
+          triggerToast(`No valid cutting list rows detected in "${file.name}"`)
+          return
+        }
+
+        const { sections, allParts } = parseCsvCutlistText(text)
+        if (sections.length === 0 || allParts.length === 0) {
+          lastUploadedRef.current = null
+          triggerToast(
+            `No valid cutting list rows detected in "${file.name}" — check column headers and numeric L/W values`
+          )
+          return
+        }
+
+        const baseTs = Date.now()
+        let globalPartCounter = 0
+        const createdProjectsMap = {}
+        const createdJobIds = []
+        const combinedParts = []
+        let singleResolvedTitle = ''
+
+        sections.forEach((section, sIdx) => {
+          const nextNum = allocateNextJobNumber(projects)
+          const jobId = `Job #${nextNum}`
+          const resolvedTitle =
+            section.title?.trim() ||
+            (sections.length === 1 ? baseName : `${baseName} #${sIdx + 1}`)
+          if (sIdx === 0) singleResolvedTitle = resolvedTitle
+
+          const startsWithJob = resolvedTitle.toLowerCase().startsWith('job')
+          const shortLabel = startsWithJob
+            ? resolvedTitle
+            : `Job ${nextNum} (${resolvedTitle})`
+          const fullName = startsWithJob
+            ? resolvedTitle
+            : `${jobId}: ${resolvedTitle}`
+
+          const taggedParts = section.parts.map((p, idx) => {
+            const uniqueId = baseTs + globalPartCounter
+            globalPartCounter += 1
+            return {
+              ...p,
+              id: uniqueId,
+              panelIndex: idx,
+              num: `#${idx + 1}`,
+              source_jobs: [jobId],
+            }
+          })
+
+          createdProjectsMap[jobId] = {
+            id: jobId,
+            shortLabel,
+            fullName,
+            client: file.name,
+            sourceType: 'csv',
+            has3dModel: false,
+            presetType: null,
+            modelFile: null,
+            modelUrl: null,
+            partsExtracted: true,
+            parts: taggedParts,
+          }
+          createdJobIds.push(jobId)
+          combinedParts.push(...taggedParts)
+        })
+
+        setProjects((prev) => ({
+          ...prev,
+          ...createdProjectsMap,
+        }))
+        setActiveProjectId(createdJobIds[0])
+        setSelectedJobs(createdJobIds)
+        setParts(combinedParts)
+        setSelectedId(combinedParts[0]?.id ?? null)
+        setIsConsolidated(false)
+        setIsRipSorted(false)
+        setAggregationStats(null)
+        setIsDesignExpanded(false)
+        setUploadedFile(file.name)
+        if (isMobile) {
+          setMobileTab('cutlist')
+        }
+
+        if (createdJobIds.length === 1) {
+          const totalPcs = combinedParts.reduce(
+            (sum, p) => sum + (Number(p.qty) || 1),
+            0
+          )
+          triggerToast(
+            `Imported "${singleResolvedTitle}" — ${combinedParts.length} ${
+              combinedParts.length === 1 ? 'row' : 'rows'
+            } (${totalPcs} pcs)`
+          )
+        } else {
+          triggerToast(
+            `Imported ${createdJobIds.length} projects (${combinedParts.length} rows) from "${file.name}"`
+          )
+        }
+      }
+      reader.readAsText(file, 'UTF-8')
+      return
+    }
+
     const is3dMesh = ['dae', 'obj'].includes(ext)
 
     const nextNum = allocateNextJobNumber(projects)
@@ -673,25 +1078,6 @@ export default function App() {
     setSelectedId(defaultFallbackParts[0].id)
     setIsConsolidated(false)
     setIsRipSorted(false)
-
-    if (ext === 'csv') {
-      const reader = new FileReader()
-      reader.onload = (ev) => {
-        const text = ev.target?.result
-        if (typeof text === 'string') {
-          const csvParts = parseCsvCutlistText(text, jobId)
-          if (csvParts.length > 0) {
-            setProjects((prev) => ({
-              ...prev,
-              [jobId]: { ...prev[jobId], parts: csvParts },
-            }))
-            setParts(csvParts)
-            setSelectedId(csvParts[0].id)
-          }
-        }
-      }
-      reader.readAsText(file)
-    }
 
     setUploadedFile(file.name)
     if (isMobile) {
@@ -1034,6 +1420,12 @@ export default function App() {
   }
 
   const handle3dSelectPart = (partId, partRow, rawHitData) => {
+    if (partId == null && !partRow && !rawHitData) {
+      setSelectedId(null)
+      setMobileBlueprintPartId(null)
+      return
+    }
+
     if (partRow && partId != null) {
       setSelectedId(partId)
       triggerToast(`Selected ${partRow.num} (${partRow.part}) from 3D model`)
@@ -1266,6 +1658,9 @@ export default function App() {
   const isOcrActiveProject = Boolean(
     activeProject && (activeProject.sourceType === 'ocr' || activeProject.has3dModel === false)
   )
+  const isCsvActiveProject = Boolean(
+    activeProject && activeProject.sourceType === 'csv'
+  )
   const isFullscreen3d = isDesignExpanded && hasActiveProject && !isOcrActiveProject
   const needsBackground3dExtraction =
     isMobile &&
@@ -1471,7 +1866,9 @@ export default function App() {
                           <FileText className="w-3.5 h-3.5 text-[#FACC15] stroke-[2.2]" />
                         </div>
                         <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-200 truncate">
-                          OCR Scan Project — 2D Blueprint Only (No 3D Mesh)
+                          {isCsvActiveProject
+                            ? 'CSV Cutting List Project — 2D Blueprint Only (No 3D Mesh)'
+                            : 'OCR Scan Project — 2D Blueprint Only (No 3D Mesh)'}
                         </span>
                       </div>
                       {activeProject?.client && (
@@ -1917,10 +2314,14 @@ export default function App() {
                         <FileText className="w-5 h-5 text-[#FACC15]" />
                       </div>
                       <p className="text-sm font-extrabold text-zinc-100 tracking-tight">
-                        No 3D Preview for OCR Project
+                        {isCsvActiveProject
+                          ? 'No 3D Preview for CSV Project'
+                          : 'No 3D Preview for OCR Project'}
                       </p>
                       <p className="mt-1.5 text-xs text-zinc-400 leading-relaxed max-w-xs">
-                        This project was created from a 2D paper cutlist scan. Select any row in the Cutting List to inspect its 2D Part Blueprint below.
+                        {isCsvActiveProject
+                          ? 'This project was imported from a CSV cutting list. Select any row in the Cutting List to inspect its 2D Part Blueprint below.'
+                          : 'This project was created from a 2D paper cutlist scan. Select any row in the Cutting List to inspect its 2D Part Blueprint below.'}
                       </p>
                       {activeProject?.client && (
                         <span className="mt-3 inline-flex items-center px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-700 font-mono text-[10.5px] font-bold text-[#FACC15] truncate max-w-full">

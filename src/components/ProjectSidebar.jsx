@@ -61,6 +61,13 @@ export default function ProjectSidebar({
   }, [confirmDeleteId, projectList])
 
   const getProjectBadge = (job) => {
+    if (job.sourceType === 'csv') {
+      return {
+        label: 'CSV',
+        className:
+          'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/70',
+      }
+    }
     if (job.sourceType === 'ocr' || job.id?.toLowerCase().includes('ocr')) {
       return {
         label: 'OCR',
@@ -195,7 +202,7 @@ export default function ProjectSidebar({
                         {badge.label}
                       </span>
                       <span className="font-mono text-[10.5px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                        {partRowsCount}r · {totalPieces} pcs
+                        {partRowsCount} rows · {totalPieces} pcs
                       </span>
                     </div>
                   </div>

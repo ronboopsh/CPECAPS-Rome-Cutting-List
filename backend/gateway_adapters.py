@@ -28,24 +28,167 @@ def _bbox(points: List[tuple]) -> tuple:
 
 
 def _components_from_csv(path: str) -> List[Dict[str, Any]]:
+    unit_multipliers = {
+        "mm": 1.0,
+        "cm": 10.0,
+        "m": 1000.0,
+        "in": 25.4,
+        "ft": 304.8,
+    }
+    aliases = {
+        "id": {"id"},
+        "project_id": {"project_id", "project", "job"},
+        "part": {"designation", "part", "part_name", "part name", "description", "name", "item"},
+        "qty": {"quantity", "qty", "count", "pcs", "pieces"},
+        "l": {"length", "l", "len"},
+        "w": {"width", "w", "wid"},
+        "h": {"thickness", "thk", "thick", "h", "height"},
+        "corner": {"edgeband", "edge band", "edge", "corner", "corner_cut", "corner cut"},
+        "groove": {"groove", "groove 18-6-9"},
+        "material": {"material", "mat", "board", "sheet"},
+    }
+
+    def _detect_header(cells: List[str]):
+        cols: Dict[str, int] = {}
+        unit_mults: Dict[str, float] = {"l": 1.0, "w": 1.0, "h": 1.0}
+        for idx, raw_cell in enumerate(cells):
+            if not raw_cell:
+                continue
+            collapsed = re.sub(r"\s+", " ", raw_cell.strip().lower())
+            if not collapsed:
+                continue
+            unit_match = re.search(r"\s*\((mm|cm|in|m|ft)\)\s*$", collapsed, re.IGNORECASE)
+            mult = unit_multipliers[unit_match.group(1).lower()] if unit_match else 1.0
+            norm = re.sub(r"\s*\((mm|cm|in|m|ft)\)\s*$", "", collapsed, flags=re.IGNORECASE).strip()
+            if not norm:
+                continue
+
+            if "part" not in cols and norm in aliases["part"]:
+                cols["part"] = idx
+            elif "qty" not in cols and norm in aliases["qty"]:
+                cols["qty"] = idx
+            elif "l" not in cols and norm in aliases["l"]:
+                cols["l"] = idx
+                unit_mults["l"] = mult
+            elif "w" not in cols and norm in aliases["w"]:
+                cols["w"] = idx
+                unit_mults["w"] = mult
+            elif "h" not in cols and norm in aliases["h"]:
+                cols["h"] = idx
+                unit_mults["h"] = mult
+            elif "corner" not in cols and norm in aliases["corner"]:
+                cols["corner"] = idx
+            elif "groove" not in cols and (norm in aliases["groove"] or norm.startswith("groove")):
+                cols["groove"] = idx
+            elif "material" not in cols and norm in aliases["material"]:
+                cols["material"] = idx
+            elif "project_id" not in cols and norm in aliases["project_id"]:
+                cols["project_id"] = idx
+            elif "id" not in cols and norm in aliases["id"]:
+                cols["id"] = idx
+
+        if "part" in cols and "l" in cols and "w" in cols:
+            return cols, unit_mults
+        return None
+
+    def _cell(cells: List[str], idx: int | None) -> str:
+        if idx is None or idx >= len(cells):
+            return ""
+        return cells[idx].strip()
+
+    def _parse_num(val: str) -> float | None:
+        cleaned = re.sub(r"[^0-9.-]", "", val or "")
+        if not cleaned or cleaned in ("-", ".", "-."):
+            return None
+        try:
+            return float(cleaned)
+        except ValueError:
+            return None
+
+    comps: List[Dict[str, Any]] = []
+    active_header = None
+
     with open(path, newline="", encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(f))
-    if not rows:
+        for raw_row in csv.reader(f):
+            cells = [c.strip() for c in raw_row]
+            if not any(cells):
+                continue
+
+            detected = _detect_header(cells)
+            if detected is not None:
+                active_header = detected
+                continue
+
+            if active_header is None:
+                continue
+
+            non_empty = [c for c in cells if c]
+            if not non_empty:
+                continue
+            if re.match(r"^follow\s+grain\b", non_empty[0], re.IGNORECASE):
+                continue
+
+            cols, unit_mults = active_header
+            part_name = _cell(cells, cols.get("part"))
+            raw_l = _cell(cells, cols.get("l"))
+            raw_w = _cell(cells, cols.get("w"))
+
+            if not part_name or (not raw_l and not raw_w):
+                continue
+
+            l_num = _parse_num(raw_l)
+            w_num = _parse_num(raw_w)
+            if l_num is None or w_num is None:
+                continue
+
+            l_val = round(l_num * unit_mults["l"], 4) if unit_mults["l"] != 1.0 else l_num
+            w_val = round(w_num * unit_mults["w"], 4) if unit_mults["w"] != 1.0 else w_num
+
+            raw_material = _cell(cells, cols.get("material"))
+            if "h" in cols:
+                raw_h = _cell(cells, cols["h"])
+                h_num = _parse_num(raw_h)
+                if h_num is not None:
+                    h_val: Any = round(h_num * unit_mults["h"], 4) if unit_mults["h"] != 1.0 else h_num
+                else:
+                    h_val = raw_h if raw_h else 0.0
+            else:
+                mat_match = re.search(r"(?:^|\b)(\d+(?:\.\d+)?)\s*mm\b", raw_material, re.IGNORECASE)
+                extracted_thk = float(mat_match.group(1)) if mat_match else 0.0
+                h_val = extracted_thk if extracted_thk > 0 else 18.0
+
+            raw_qty = _cell(cells, cols.get("qty"))
+            qty_num = _parse_num(raw_qty)
+            qty_val = max(1, int(round(qty_num))) if (qty_num is not None and qty_num > 0) else 1
+
+            raw_corner = _cell(cells, cols.get("corner"))
+            corner_val = (
+                "None"
+                if (not raw_corner or raw_corner == "-" or raw_corner.lower() == "none")
+                else raw_corner
+            )
+
+            raw_groove = _cell(cells, cols.get("groove"))
+            material_val = raw_material or "18mm Marine Plywood"
+
+            comp: Dict[str, Any] = {
+                "id": _cell(cells, cols.get("id")) or None,
+                "project_id": _cell(cells, cols.get("project_id")) or None,
+                "part": part_name,
+                "qty": qty_val,
+                "l": l_val,
+                "w": w_val,
+                "h": h_val,
+                "material": material_val,
+                "corner": corner_val,
+            }
+            if raw_groove:
+                comp["groove"] = raw_groove
+            comps.append({k: v for k, v in comp.items() if v is not None})
+
+    if not comps:
         raise ValueError("Malformed CAD payload: empty component list.")
-    comps = []
-    for r in rows:
-        comps.append({
-            "id": r.get("id") or None,
-            "project_id": r.get("project_id") or None,
-            "part": r.get("part_name") or r.get("part") or None,
-            "qty": r.get("quantity") or r.get("qty") or 1,
-            "l": r.get("length") or r.get("l") or 0,
-            "w": r.get("width") or r.get("w") or 0,
-            "h": r.get("thickness") or r.get("h") or 0,
-            "material": r.get("material") or "18mm Marine Plywood",
-            "corner": r.get("corner_cut") or r.get("corner") or "None",
-        })
-    return [{k: v for k, v in c.items() if v is not None} for c in comps]
+    return comps
 
 
 def _components_from_obj(path: str) -> List[Dict[str, Any]]:

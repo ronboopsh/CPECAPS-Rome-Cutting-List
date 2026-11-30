@@ -2143,9 +2143,12 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     }
   }
 
-  // Stage 2: Bucket remaining unclaimed orthogonal faces into ±X, ±Y, ±Z planes
-  // Filter out thin bridging edge rim strips (<= 39 mm wide, below MIN_SHEET_WIDTH_MM)
+  // Stage 2: Bucket remaining unclaimed orthogonal faces into ±X, ±Y, ±Z planes.
+  // Separate broad triangles from thin sliver/rim triangles (`<= edgeStripLimit`) so we
+  // cluster broad faces first and re-attach thin slivers lying inside a broad face's envelope
+  // before routing remaining unattached thin strips to `rimStrips`.
   const edgeStripLimit = MAX_COMPOUND_BOARD_THICKNESS_MM + 4.0
+  const thinBuckets = { X: [], Y: [], Z: [] }
 
   for (let k = 0; k < orthoTris.length; k++) {
     const tr = orthoTris[k]
@@ -2154,11 +2157,7 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
     if (tr.ay >= tr.ax && tr.ay >= tr.az) {
       const uSpan = tr.xMax - tr.xMin
       const vSpan = tr.zMax - tr.zMin
-      if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
-        recordRimStrip('Y', tr.cy, 'X', tr.xMin, tr.xMax, 'Z', tr.zMin, tr.zMax, tr.area)
-        continue
-      }
-      buckets.Y.push({
+      const entry = {
         t: tr.t,
         nSign: tr.ny >= 0 ? 1 : -1,
         p: tr.cy,
@@ -2175,15 +2174,16 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
         vMin: tr.zMin,
         vMax: tr.zMax,
         area: tr.area,
-      })
+      }
+      if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
+        thinBuckets.Y.push(entry)
+      } else {
+        buckets.Y.push(entry)
+      }
     } else if (tr.ax >= tr.ay && tr.ax >= tr.az) {
       const uSpan = tr.yMax - tr.yMin
       const vSpan = tr.zMax - tr.zMin
-      if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
-        recordRimStrip('X', tr.cx, 'Y', tr.yMin, tr.yMax, 'Z', tr.zMin, tr.zMax, tr.area)
-        continue
-      }
-      buckets.X.push({
+      const entry = {
         t: tr.t,
         nSign: tr.nx >= 0 ? 1 : -1,
         p: tr.cx,
@@ -2200,15 +2200,16 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
         vMin: tr.zMin,
         vMax: tr.zMax,
         area: tr.area,
-      })
+      }
+      if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
+        thinBuckets.X.push(entry)
+      } else {
+        buckets.X.push(entry)
+      }
     } else {
       const uSpan = tr.xMax - tr.xMin
       const vSpan = tr.yMax - tr.yMin
-      if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
-        recordRimStrip('Z', tr.cz, 'X', tr.xMin, tr.xMax, 'Y', tr.yMin, tr.yMax, tr.area)
-        continue
-      }
-      buckets.Z.push({
+      const entry = {
         t: tr.t,
         nSign: tr.nz >= 0 ? 1 : -1,
         p: tr.cz,
@@ -2225,7 +2226,12 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
         vMin: tr.yMin,
         vMax: tr.yMax,
         area: tr.area,
-      })
+      }
+      if (Math.min(uSpan, vSpan) <= edgeStripLimit) {
+        thinBuckets.Z.push(entry)
+      } else {
+        buckets.Z.push(entry)
+      }
     }
   }
 
@@ -2234,9 +2240,19 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
 
   for (const axis of ['Y', 'X', 'Z']) {
     const tris = buckets[axis]
-    if (tris.length === 0) continue
+    const thinTris = thinBuckets[axis]
+    const [uAxisName, vAxisName] =
+      axis === 'Y' ? ['X', 'Z'] : axis === 'X' ? ['Y', 'Z'] : ['X', 'Y']
 
-    // 1. Cluster coplanar triangles on the same plane (within 3.0 mm)
+    if (tris.length === 0) {
+      for (let ti = 0; ti < thinTris.length; ti++) {
+        const st = thinTris[ti]
+        recordRimStrip(axis, st.p, uAxisName, st.uMin, st.uMax, vAxisName, st.vMin, st.vMax, st.area)
+      }
+      continue
+    }
+
+    // 1. Cluster broad coplanar triangles on the same plane (within 3.0 mm)
     const nTris = tris.length
     const parent = new Int32Array(nTris)
     for (let i = 0; i < nTris; i++) parent[i] = i
@@ -2306,13 +2322,57 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
       }
     }
 
+    // 1b. Attach thin coplanar sliver triangles ONLY when they lie completely inside
+    //     an existing broad cluster's envelope (without expanding its bounds); route
+    //     all remaining unattached perimeter/edge strips to `rimStrips`.
+    const broadClusters = [...patchMap.values()]
+    for (let ti = 0; ti < thinTris.length; ti++) {
+      const st = thinTris[ti]
+      let bestCluster = null
+      let bestPlaneDist = Infinity
+
+      for (let ci = 0; ci < broadClusters.length; ci++) {
+        const g = broadClusters[ci]
+        const gPlane = g.pSum / Math.max(1e-5, g.rawAreaSum)
+        const pDist = Math.abs(st.p - gPlane)
+        if (pDist > 3.0) continue
+        if (
+          st.uMin >= g.uMin - 1.5 &&
+          st.uMax <= g.uMax + 1.5 &&
+          st.vMin >= g.vMin - 1.5 &&
+          st.vMax <= g.vMax + 1.5
+        ) {
+          if (pDist < bestPlaneDist) {
+            bestPlaneDist = pDist
+            bestCluster = g
+          }
+        }
+      }
+
+      if (bestCluster) {
+        bestCluster.pSum += st.p * st.area
+        bestCluster.rawAreaSum += st.area
+        if (st.nSign >= 0) bestCluster.posSignArea += st.area
+        else bestCluster.negSignArea += st.area
+        bestCluster.pMin = Math.min(bestCluster.pMin, st.pMin)
+        bestCluster.pMax = Math.max(bestCluster.pMax, st.pMax)
+        bestCluster.tris.push(st)
+      } else {
+        recordRimStrip(axis, st.p, uAxisName, st.uMin, st.uMax, vAxisName, st.vMin, st.vMax, st.area)
+      }
+    }
+
     // 2. Filter valid coplanar face clusters using deduplicated 1-sided area
     const broadPatches = []
-    for (const g of patchMap.values()) {
+    for (const g of broadClusters) {
       const du = g.uMax - g.uMin
       const dv = g.vMax - g.vMin
       const minSpan = Math.min(du, dv)
       const maxSpan = Math.max(du, dv)
+      if (minSpan <= edgeStripLimit) {
+        recordRimStrip(axis, g.pSum / Math.max(1e-5, g.rawAreaSum), uAxisName, g.uMin, g.uMax, vAxisName, g.vMin, g.vMax, g.rawAreaSum)
+        continue
+      }
       if (minSpan < MIN_SHEET_WIDTH_MM || maxSpan < MIN_SHEET_LENGTH_MM) {
         continue
       }
@@ -2415,6 +2475,114 @@ export function decomposeCompoundGeometry(geometry, parentWorldBox, defaultThick
       pParent[rj] = ri
       groupMinP[ri] = combinedMinP
       groupMaxP[ri] = combinedMaxP
+    }
+
+    // 3b. Multi-Bay Opposing Face Pairing:
+    //     When a full outer wall (e.g. Right Side or Back Wall spanning multiple cubbies)
+    //     faces multiple smaller shelf-split inner bay patches on one opposing parallel plane
+    //     within valid board thickness, pair those inner patches with the outer face into ONE
+    //     volumetric board so exact wall thickness is recovered and duplicate bay shells vanish.
+    const outerOrder = Array.from({ length: m }, (_, idx) => idx).sort(
+      (a, b) => broadPatches[b].rectArea - broadPatches[a].rectArea
+    )
+    for (let oi = 0; oi < outerOrder.length; oi++) {
+      const i = outerOrder[oi]
+      const ri = findPatch(i)
+      if (groupMaxP[ri] - groupMinP[ri] >= MIN_COMPOUND_BOARD_THICKNESS_MM) {
+        continue
+      }
+      const outer = broadPatches[i]
+      const planeGroups = []
+
+      for (let j = 0; j < m; j++) {
+        if (j === i) continue
+        const rj = findPatch(j)
+        if (rj === ri) continue
+        if (groupMaxP[rj] - groupMinP[rj] >= MIN_COMPOUND_BOARD_THICKNESS_MM) {
+          continue
+        }
+        const sub = broadPatches[j]
+        const dp = Math.abs(outer.p - sub.p)
+        if (
+          dp < MIN_COMPOUND_BOARD_THICKNESS_MM ||
+          dp > MAX_COMPOUND_BOARD_THICKNESS_MM
+        ) {
+          continue
+        }
+        if (
+          !outer.isDoubleSided &&
+          !sub.isDoubleSided &&
+          outer.dominantSign === sub.dominantSign
+        ) {
+          continue
+        }
+        if (sub.rectArea >= outer.rectArea * 0.95) continue
+        if (
+          sub.uMin < outer.uMin - 4.0 ||
+          sub.uMax > outer.uMax + 4.0 ||
+          sub.vMin < outer.vMin - 4.0 ||
+          sub.vMax > outer.vMax + 4.0
+        ) {
+          continue
+        }
+        const ovRatio = compute2DOverlapRatio(outer, sub, 2.0)
+        if (ovRatio < 0.85) continue
+
+        let pg = planeGroups.find((g) => Math.abs(g.pMean - sub.p) <= 3.0)
+        if (!pg) {
+          pg = {
+            pSum: 0,
+            areaSum: 0,
+            uMin: Infinity,
+            uMax: -Infinity,
+            vMin: Infinity,
+            vMax: -Infinity,
+            indices: [],
+            pMean: sub.p,
+          }
+          planeGroups.push(pg)
+        }
+        pg.pSum += sub.p * sub.actualArea
+        pg.areaSum += sub.actualArea
+        pg.pMean = pg.pSum / Math.max(1e-5, pg.areaSum)
+        pg.uMin = Math.min(pg.uMin, sub.uMin)
+        pg.uMax = Math.max(pg.uMax, sub.uMax)
+        pg.vMin = Math.min(pg.vMin, sub.vMin)
+        pg.vMax = Math.max(pg.vMax, sub.vMax)
+        pg.indices.push(j)
+      }
+
+      if (planeGroups.length === 0) continue
+
+      // Pick the closest coplanar opposing group that covers >= 50% of the outer face's span/area
+      const validGroups = planeGroups
+        .map((pg) => {
+          const dp = Math.abs(outer.p - pg.pMean)
+          const uCov = (pg.uMax - pg.uMin) / Math.max(1, outer.du)
+          const vCov = (pg.vMax - pg.vMin) / Math.max(1, outer.dv)
+          const areaCov = pg.areaSum / Math.max(1, outer.rectArea)
+          return { ...pg, dp, uCov, vCov, areaCov }
+        })
+        .filter((pg) => pg.areaCov >= 0.5 || (pg.uCov >= 0.5 && pg.vCov >= 0.5 && pg.areaCov >= 0.35))
+        .sort((a, b) => a.dp - b.dp || b.areaCov - a.areaCov)
+
+      if (validGroups.length === 0) continue
+      const winner = validGroups[0]
+
+      for (let wi = 0; wi < winner.indices.length; wi++) {
+        const j = winner.indices[wi]
+        const curRi = findPatch(i)
+        const curRj = findPatch(j)
+        if (curRi === curRj) continue
+        const combinedMinP = Math.min(groupMinP[curRi], groupMinP[curRj])
+        const combinedMaxP = Math.max(groupMaxP[curRi], groupMaxP[curRj])
+        if (combinedMaxP - combinedMinP > MAX_COMPOUND_BOARD_THICKNESS_MM + 0.5) {
+          continue
+        }
+        pParent[curRj] = curRi
+        groupMinP[curRi] = combinedMinP
+        groupMaxP[curRi] = combinedMaxP
+      }
     }
 
     const boardMap = new Map()
@@ -4174,29 +4342,49 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
   const OVERLAP_EPS = 1.0 // mm — ignore sub-millimeter flush contact / float noise
   const MIN_SHARED_SPAN_OVERLAP = 5.0 // mm — ignore tiny corner point grazes
   const AXES = ['x', 'y', 'z']
-  // Allow up to 25 mm inset from overall bounds so outer back/side panels behind an
-  // overhanging top panel still retain their outer-carcass structural priority.
-  const edgeTol = 25.0
 
-  const computeBoxPriority = (thinAxis, box, refBox, tol) => {
+  // Evaluate each panel's structural role strictly against its OWN local cabinet bounds
+  // (`parentCompoundBox` when available, falling back to `structuralBox` only if missing).
+  const computeBoxPriority = (thinAxis, box, size, refBox, isLocalCabinetBox) => {
     if (!refBox || refBox.isEmpty()) return 0
-    if (
-      thinAxis === 'y' &&
-      (box.max.y >= refBox.max.y - tol || box.min.y <= refBox.min.y + tol)
-    ) {
-      return 3 // Outer Top / Bottom horizontal caps
+    const refSize = new THREE.Vector3()
+    refBox.getSize(refSize)
+    const capTol = isLocalCabinetBox ? 3.0 : 25.0
+    const sideTol = isLocalCabinetBox ? 3.0 : 25.0
+
+    const isAtTopOrBottom =
+      box.max.y >= refBox.max.y - capTol || box.min.y <= refBox.min.y + capTol
+    const isFullLocalWidth = size.x >= refSize.x - 5.0
+
+    // Priority 3: Full-width horizontal Floor/Top caps (e.g., qtr_book_66 full-width Bottom/Top)
+    if (thinAxis === 'y' && isAtTopOrBottom && isFullLocalWidth) {
+      return 3
     }
+    // Priority 2: Outer Left / Right side gables
     if (
       thinAxis === 'x' &&
-      (box.min.x <= refBox.min.x + tol || box.max.x >= refBox.max.x - tol)
+      (box.min.x <= refBox.min.x + sideTol || box.max.x >= refBox.max.x - sideTol)
     ) {
-      return 2 // Outer Left / Right side panels
+      return 2
     }
+    // Priority 1.5: Between-gables outer Top/Bottom caps (below Side Gables, above Back Panel)
+    if (thinAxis === 'y' && isAtTopOrBottom) {
+      return 1.5
+    }
+    // Priority 1: Outer Back / Front Z-panels and plinths
     if (
       thinAxis === 'z' &&
-      (box.min.z <= refBox.min.z + tol || box.max.z >= refBox.max.z - tol)
+      (box.min.z <= refBox.min.z + capTol || box.max.z >= refBox.max.z - capTol)
     ) {
-      return 1 // Outer Back / Front panels
+      return 1
+    }
+    // Priority 0.5: Raised interior bottom decks (below Front Plinth / Closed Door, above interior shelves)
+    if (
+      thinAxis === 'y' &&
+      box.min.y > refBox.min.y + 5.0 &&
+      box.min.y <= refBox.min.y + 150.0
+    ) {
+      return 0.5
     }
     return 0
   }
@@ -4216,11 +4404,13 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
     const spanAxes = AXES.filter((a) => a !== thinAxis)
     const area = size[spanAxes[0]] * size[spanAxes[1]]
 
-    // Structural priority used ONLY to break exact equal-depth corner ties (e.g. 20mm vs 20mm)
-    const priority = Math.max(
-      computeBoxPriority(thinAxis, box, structuralBox, edgeTol),
-      computeBoxPriority(thinAxis, box, mesh.userData?.parentCompoundBox, edgeTol)
-    )
+    const localCabinetBox =
+      mesh.userData?.parentCompoundBox && !mesh.userData.parentCompoundBox.isEmpty()
+        ? mesh.userData.parentCompoundBox
+        : null
+    const priority = localCabinetBox
+      ? computeBoxPriority(thinAxis, box, size, localCabinetBox, true)
+      : computeBoxPriority(thinAxis, box, size, structuralBox, false)
 
     let subBoxes = null
     if (
@@ -4256,12 +4446,33 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
       })
     }
 
-    // Only trim axis-aligned rectangular sheet boards (never curved ornaments, glass inserts, arched doors, or L-shaped non-rect meshes)
+    // Detect rotated / non-axis-aligned meshes (e.g., swung-open doors whose inflated
+    // world AABB would falsely overlap adjacent rails or side panels) and non-structural parts.
+    const worldBoxVolume = Math.max(0, size.x * size.y * size.z)
+    const localDims = mesh.userData?.localDimensionsMm
+    const localVolume =
+      localDims &&
+      Number(localDims.dx) > 0 &&
+      Number(localDims.dy) > 0 &&
+      Number(localDims.dz) > 0
+        ? Number(localDims.dx) * Number(localDims.dy) * Number(localDims.dz)
+        : null
+    const isRotatedOffAxis =
+      localVolume != null && localVolume > 0 && worldBoxVolume > localVolume * 1.15
+
+    const isRotatedOrNonStructural = Boolean(
+      isRotatedOffAxis ||
+        mesh.userData?.isDoor ||
+        mesh.userData?.isGlass ||
+        mesh.userData?.isOrnament ||
+        mesh.userData?.isHardware
+    )
+
+    // Only auto-trim axis-aligned rectangular panels decomposed from a welded compound mesh.
+    // Discrete, explicitly modeled SketchUp boards (`wasDecomposed !== true`) keep their real 1:1 dimensions.
     const canTrim =
-      !mesh.userData?.isHardware &&
-      !mesh.userData?.isOrnament &&
-      !mesh.userData?.isGlass &&
-      !mesh.userData?.isDoor &&
+      mesh.userData?.wasDecomposed === true &&
+      !isRotatedOrNonStructural &&
       !mesh.userData?.preservedNonRectGeometry &&
       !(Array.isArray(mesh.userData?.subPanels) && mesh.userData.subPanels.length > 1) &&
       minExtent >= MIN_VALID_THICKNESS_MM &&
@@ -4282,6 +4493,8 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
       area,
       priority,
       subBoxes,
+      wasDecomposed: mesh.userData?.wasDecomposed === true,
+      isRotatedOrNonStructural,
       canTrim,
       totalTrimMm: 0,
       geometryCloned: false,
@@ -4291,12 +4504,12 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
   // Promote stepped-bay horizontal countertops that cap an outer X-side wall
   // (where no X-side wall continues above the countertop at that edge).
   records.forEach((rec) => {
-    if (rec.thinAxis !== 'y' || rec.priority >= 3) return
+    if (rec.isRotatedOrNonStructural || rec.thinAxis !== 'y' || rec.priority >= 3) return
     let capsOuterWall = false
     let wallContinuesAbove = false
     for (let i = 0; i < records.length; i++) {
       const vRec = records[i]
-      if (vRec.thinAxis !== 'x' || vRec.priority < 2) continue
+      if (vRec.isRotatedOrNonStructural || vRec.thinAxis !== 'x' || vRec.priority < 2) continue
       const ovX = Math.min(rec.max.x, vRec.max.x) - Math.max(rec.min.x, vRec.min.x)
       const ovZ = Math.min(rec.max.z, vRec.max.z) - Math.max(rec.min.z, vRec.min.z)
       if (ovX <= 1.0 || ovZ <= 5.0) continue
@@ -4316,7 +4529,30 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
 
   // Evaluate single-end trim option for `mover` along `axis` to clear `blocker`
   const computeEndTrimOption = (mover, blocker, axis) => {
-    if (!mover.canTrim || mover.thinAxis === axis) return null
+    if (
+      !mover.canTrim ||
+      mover.isRotatedOrNonStructural ||
+      blocker.isRotatedOrNonStructural ||
+      mover.thinAxis === axis
+    ) {
+      return null
+    }
+
+    // Anti-Notch Guard: applies strictly to non-decomposed discrete exterior boards so
+    // valid compound-decomposed butt joints (e.g. raised bottom deck behind front plinth/door
+    // or outer wall corners) are always resolved cleanly to 0 overlap.
+    if (!mover.wasDecomposed) {
+      const nonTrimAxes = AXES.filter((a) => a !== axis)
+      for (let i = 0; i < nonTrimAxes.length; i++) {
+        const otherAxis = nonTrimAxes[i]
+        const coversExposedFace =
+          blocker.min[otherAxis] <= mover.min[otherAxis] + 2.0 &&
+          blocker.max[otherAxis] >= mover.max[otherAxis] - 2.0
+        if (!coversExposedFace) {
+          return null
+        }
+      }
+    }
 
     const maxAllowedTrim = Math.max(45, blocker.size[axis] * 2.2)
     const minAllowedRemaining = Math.max(
@@ -4433,6 +4669,10 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
 
   // Evaluate a pair of panels and resolve if they intersect
   const tryResolvePair = (recA, recB, allowExactTies) => {
+    if (recA.isRotatedOrNonStructural || recB.isRotatedOrNonStructural) {
+      return false
+    }
+
     const ovX = Math.min(recA.max.x, recB.max.x) - Math.max(recA.min.x, recB.min.x)
     const ovY = Math.min(recA.max.y, recB.max.y) - Math.max(recA.min.y, recB.min.y)
     const ovZ = Math.min(recA.max.z, recB.max.z) - Math.max(recA.min.z, recB.min.z)
@@ -4495,15 +4735,13 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
       if (trimB && !trimA) return applyTrimToRecord(recB, trimB)
 
       // Check if both panels intrude across essentially the full thickness of the mating board
-      // (a flush board-thickness joint, e.g. 17mm shelf vs 18mm outer back panel).
-      // In that case, treat it as a joint tie so outer carcass walls (Top/Bottom > Side > Back)
-      // keep their full visual span and interior shelves/dividers trim cleanly behind them.
+      // (a flush board-thickness joint, e.g. 20.4 mm side vs 25.4 mm bottom cap, or 16 mm deck vs 20 mm plinth).
+      // Treat all such full-thickness corner joints as priority ties so local cabinet hierarchy
+      // (Full-Width Caps 3 > Side Gables 2 > Between-Gables Caps 1.5 > Back/Front 1 > Raised Deck 0.5 > Interior 0)
+      // always determines the cleanly trimmed panel.
       const ratioA = trimA.amount / Math.max(1, recB.size[recB.thinAxis])
       const ratioB = trimB.amount / Math.max(1, recA.size[recA.thinAxis])
-      const isFullThicknessJoint =
-        ratioA >= 0.75 &&
-        ratioB >= 0.75 &&
-        Math.abs(trimA.amount - trimB.amount) <= 5.0
+      const isFullThicknessJoint = ratioA >= 0.75 && ratioB >= 0.75
 
       if (!isFullThicknessJoint) {
         // Genuine partial intrusion — the panel with the smaller intrusion adjusts
@@ -4559,8 +4797,9 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
       : applyTrimToRecord(recB, trimB)
   }
 
-  // Run up to 3 iterations: resolve unambiguous smaller-intrusion overlaps first, then corner ties
-  for (let pass = 0; pass < 3; pass++) {
+  // Run up to 5 iterations: resolve unambiguous smaller-intrusion overlaps first, then corner ties,
+  // exiting early once multi-panel corners converge to 0 overlapping pairs.
+  for (let pass = 0; pass < 5; pass++) {
     let anyChanged = false
     for (const allowExactTies of [false, true]) {
       for (let i = 0; i < records.length; i++) {
@@ -4574,11 +4813,18 @@ export function resolvePanelIntersections(panelMeshes = [], structuralBox = null
     if (!anyChanged) break
   }
 
-  // Stamp adjustment metadata onto every modified panel mesh
+  // Stamp adjustment metadata only for non-routine trims (routine compound-shell butt-joint
+  // separations restore real SketchUp board dimensions without noisy AUTO-ADJ badges).
+  const routineCompoundButtLimit = MAX_COMPOUND_BOARD_THICKNESS_MM * 2 + 2.0
   let adjustedCount = 0
   records.forEach((rec) => {
     if (rec.totalTrimMm >= OVERLAP_EPS) {
       adjustedCount += 1
+      const isRoutineCompoundButtSeparation =
+        rec.wasDecomposed && rec.totalTrimMm <= routineCompoundButtLimit
+      if (isRoutineCompoundButtSeparation) {
+        return
+      }
       const sortedFinal = [rec.size.x, rec.size.y, rec.size.z]
         .map((v) => Math.max(2, Math.round(v)))
         .sort((a, b) => b - a)

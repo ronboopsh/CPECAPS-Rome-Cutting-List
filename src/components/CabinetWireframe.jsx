@@ -656,6 +656,15 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
   const onModelPartsExtractedRef = useRef(onModelPartsExtracted)
   onModelPartsExtractedRef.current = onModelPartsExtracted
 
+  const hideMeasurementOverlay = () => {
+    if (measureHaloLineRef.current) measureHaloLineRef.current.style.display = 'none'
+    if (measureLineRef.current) measureLineRef.current.style.display = 'none'
+    if (measureStartMarkRef.current) measureStartMarkRef.current.style.display = 'none'
+    if (measureEndMarkRef.current) measureEndMarkRef.current.style.display = 'none'
+    if (measureHoverMarkRef.current) measureHoverMarkRef.current.style.display = 'none'
+    if (measurePillRef.current) measurePillRef.current.style.display = 'none'
+  }
+
   const clearMeasurement = () => {
     measureStateRef.current = {
       start: null,
@@ -666,7 +675,16 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       hoverSnap: null,
       locked: false,
     }
+    hideMeasurementOverlay()
     setMeasurementInfo(null)
+  }
+
+  const selectTool = (nextTool) => {
+    if (nextTool !== 'measure') {
+      clearMeasurement()
+    }
+    activeToolRef.current = nextTool
+    setActiveTool(nextTool)
   }
 
   const activeUnit = normalizeUnitCode(unit)
@@ -1917,6 +1935,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     const mouse = new THREE.Vector2()
     let pointerDownPos = { x: 0, y: 0 }
     let pointerDownButton = 0
+    let pointerDownOnCanvas = false
 
     const getIntersects = (event) => {
       if (!containerRef.current) return { hits: [], rect: null }
@@ -1932,6 +1951,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     const handlePointerDown = (e) => {
       pointerDownPos = { x: e.clientX, y: e.clientY }
       pointerDownButton = e.button
+      pointerDownOnCanvas = true
       if (isExpandedRef.current && activeToolRef.current === 'pan' && e.button === 0) {
         canvas.style.cursor = 'grabbing'
       }
@@ -2050,6 +2070,9 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     }
 
     const handlePointerUp = (e) => {
+      if (!pointerDownOnCanvas) return
+      pointerDownOnCanvas = false
+
       if (!activeProjectIdRef.current || meshListRef.current.length === 0) return
       const expanded = isExpandedRef.current
       const tool = activeToolRef.current
@@ -2106,6 +2129,13 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       const { hits } = getIntersects(e)
       if (hits.length > 0) {
         selectHitMesh(hits[0].object)
+      } else if (
+        Boolean(selectedPartRef.current) ||
+        (typeof selectedPartIndexRef.current === 'number' &&
+          selectedPartIndexRef.current >= 0)
+      ) {
+        setHoveredPanel(null)
+        onSelectPartRef.current?.(null, null, null)
       }
     }
 
@@ -2126,6 +2156,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
     }
 
     const handlePointerLeave = () => {
+      pointerDownOnCanvas = false
       setHoveredPanel(null)
     }
 
@@ -2167,8 +2198,15 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       controls.update()
       renderer.render(scene, camera)
 
-      // Update 60fps 2D projected Tape Measure SVG overlay & distance pill when expanded
-      if (isExpandedRef.current && containerRef.current) {
+      // Update 60fps 2D projected Tape Measure SVG overlay & distance pill when expanded in measure mode
+      if (!isExpandedRef.current || activeToolRef.current !== 'measure') {
+        if (measureHaloLineRef.current) measureHaloLineRef.current.style.display = 'none'
+        if (measureLineRef.current) measureLineRef.current.style.display = 'none'
+        if (measureStartMarkRef.current) measureStartMarkRef.current.style.display = 'none'
+        if (measureEndMarkRef.current) measureEndMarkRef.current.style.display = 'none'
+        if (measureHoverMarkRef.current) measureHoverMarkRef.current.style.display = 'none'
+        if (measurePillRef.current) measurePillRef.current.style.display = 'none'
+      } else if (containerRef.current) {
         const cw = containerRef.current.clientWidth || 0
         const ch = containerRef.current.clientHeight || 0
         const ms = measureStateRef.current
@@ -2513,6 +2551,10 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       return
     }
 
+    if (activeTool !== 'measure') {
+      clearMeasurement()
+    }
+
     controls.enableRotate = true
     controls.enablePan = true
     controls.enableZoom = true
@@ -2578,6 +2620,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
 
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 'e') {
         e.preventDefault()
+        clearMeasurement()
         handleZoomExtents()
         return
       }
@@ -2587,13 +2630,13 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       if (e.code === 'Space' || e.key === ' ') {
         e.preventDefault()
         e.stopPropagation()
-        setActiveTool('select')
+        selectTool('select')
       } else if (key === 't') {
         e.preventDefault()
-        setActiveTool('measure')
+        selectTool('measure')
       } else if (key === 'h') {
         e.preventDefault()
-        setActiveTool('pan')
+        selectTool('pan')
       } else if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -2720,9 +2763,10 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
                   aria-pressed={tool.isAction ? undefined : isSelectedTool}
                   onClick={() => {
                     if (tool.id === 'zoomExtents') {
+                      clearMeasurement()
                       handleZoomExtents()
                     } else {
-                      setActiveTool(tool.id)
+                      selectTool(tool.id)
                     }
                   }}
                   className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition-all ${
@@ -2796,7 +2840,7 @@ const CabinetWireframe = forwardRef(function CabinetWireframe(
       )}
 
       {/* Bottom-Center Compact Tape Measure Readout Bar (Fullscreen when active/locked) */}
-      {hasActiveProject && isExpanded && measurementInfo && (
+      {hasActiveProject && isExpanded && activeTool === 'measure' && measurementInfo && (
         <div className="absolute bottom-14 lg:bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-zinc-950/92 border border-[#FACC15] text-zinc-100 px-2.5 py-1 rounded-lg text-[10.5px] font-mono shadow-lg whitespace-nowrap">
           <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#FACC15]">
             {measurementInfo.locked ? (
